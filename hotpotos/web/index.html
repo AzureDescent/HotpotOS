@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>HotpotOS · 涮搭子</title>
+  <link rel="stylesheet" href="/style.css">
+  <script defer src="/console.js"></script>
+</head>
+<body>
+  <main>
+    <header>
+      <div>
+        <p class="brand">HotpotOS</p>
+        <h1>涮搭子</h1>
+      </div>
+      <span class="mode">模拟模式</span>
+    </header>
+
+    <div class="panels">
+      <form id="order" class="panel order">
+        <label for="ingredient">选择食材</label>
+        <select id="ingredient" name="ingredient" required disabled>
+          <option value="">请选择食材</option>
+        </select>
+        <button id="start" type="submit" disabled>开始涮煮</button>
+        <p id="error" role="alert" hidden></p>
+      </form>
+
+      <section class="panel monitor" aria-labelledby="status-label">
+        <h2 id="status-label">当前状态</h2>
+        <p id="current-ingredient" hidden></p>
+        <p id="status" aria-live="polite">等待连接</p>
+        <div class="timer">
+          <span id="timer-label">涮煮剩余</span>
+          <output id="countdown" aria-labelledby="timer-label" aria-live="off">—</output>
+        </div>
+        <progress id="progress" aria-label="涮煮进度" hidden></progress>
+      </section>
+    </div>
+  </main>
+</body>
+</html>

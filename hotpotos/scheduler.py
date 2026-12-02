@@ -7,6 +7,10 @@ from collections.abc import Callable
 from typing import Protocol
 
 
+# Labels and times are for the simulated demo.
+DEMO_INGREDIENTS = {"demo_a": ("肥牛卷", 3), "demo_b": ("蟹味菇", 5)}
+
+
 class BasketExecutor(Protocol):
     """Return after successful completion, or raise on failure."""
 
@@ -19,42 +23,54 @@ def run_cycle(
     cook_seconds: float,
     report: Callable[[str], None] = print,
     wait: Callable[[float], None] = time.sleep,
+    *,
+    on_stage: Callable[[str, str], None] | None = None,
 ) -> bool:
     if not math.isfinite(cook_seconds) or cook_seconds < 0:
         raise ValueError("cook time must be finite and nonnegative")
 
-    report("放篮中")
+    def emit(stage: str, message: str) -> None:
+        report(message)
+        if on_stage is not None:
+            on_stage(stage, message)
+
+    emit("placing", "放篮中")
     try:
         executor.place_basket()
     except (RuntimeError, TimeoutError) as error:
-        report(f"放篮失败，等待人工处理：{error}")
+        emit("failed", f"放篮失败，等待人工处理：{error}")
         return False
 
-    report(f"计时中（{cook_seconds:g} 秒）")
+    emit("cooking", f"计时中（{cook_seconds:g} 秒）")
     wait(cook_seconds)
 
-    report("取篮中")
+    emit("retrieving", "取篮中")
     try:
         executor.retrieve_basket()
     except (RuntimeError, TimeoutError) as error:
-        report(f"取篮失败，等待人工处理：{error}")
+        emit("failed", f"取篮失败，等待人工处理：{error}")
         return False
 
-    report("完成")
+    emit("completed", "完成")
     return True
 
 
 class SimulatedExecutor:
-    def __init__(self, failure: str | None = None):
+    def __init__(self, failure: str | None = None, *, action_seconds: float = 0):
         self.failure = failure
+        self.action_seconds = action_seconds
 
     def place_basket(self) -> None:
         print("[仿真] 取篮 → 抬升 → 移至锅位 → 放篮")
+        if self.action_seconds:
+            time.sleep(self.action_seconds)
         if self.failure == "place":
             raise TimeoutError("模拟放篮超时")
 
     def retrieve_basket(self) -> None:
         print("[仿真] 从锅位取篮 → 抬升 → 放回出料位")
+        if self.action_seconds:
+            time.sleep(self.action_seconds)
         if self.failure == "retrieve":
             raise TimeoutError("模拟取篮超时")
 
@@ -66,12 +82,10 @@ def main() -> int:
     parser.add_argument("--fail", choices=("place", "retrieve"), help="模拟动作超时")
     args = parser.parse_args()
 
-    # Short durations for the demo; replace with measured recipes for cooking.
-    demo_seconds = {"demo_a": 3, "demo_b": 5}
-    if args.ingredient_id not in demo_seconds:
+    if args.ingredient_id not in DEMO_INGREDIENTS:
         parser.error("未知食材 ID，可选 demo_a 或 demo_b")
 
-    cook_seconds = demo_seconds[args.ingredient_id]
+    _, cook_seconds = DEMO_INGREDIENTS[args.ingredient_id]
     print(f"待确认：{args.ingredient_id}，模拟计时 {cook_seconds} 秒")
     try:
         if not args.yes and input("输入 y 确认启动：").strip().lower() != "y":

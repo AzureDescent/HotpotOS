@@ -4,6 +4,18 @@
 
 在仓库根目录用 Python 3.10 或更新版本运行，无需设备或第三方 Python 包。
 
+### 浏览器控制台
+
+```bash
+python3 -m hotpotos.console
+```
+
+打开终端显示的 `http://127.0.0.1:8000`。选择食材并点击「开始涮煮」，页面会显示当前食材以及下锅、涮煮、捞出和完成状态。倒计时和进度条从模拟放篮成功后开始，任务运行期间控件锁定。可用 `--port 8001` 更换端口。Ctrl+C 停止服务。
+
+控制台只监听本机，启动入口固定使用模拟执行器。两个食材的秒数用于演示。前端通过 `GET /api/ingredients` 获取菜单、`GET /api/status` 读取状态、`POST /api/start` 提交 `{"ingredient_id":"demo_a"}`。后续可用相机识别结果填入食材选择，由操作者点击开始。执行器接口仍由调度层定义。
+
+### 命令行
+
 ```bash
 python3 -m hotpotos.scheduler demo_a
 python3 -m hotpotos.scheduler demo_a --yes --fail place

@@ -12,4 +12,4 @@ HotpotOS 是为 2026 年 12 月 5–7 日地瓜机器人黑客松开发的智能
 
 闭环稳定后，可逐步探索视觉反馈、异常恢复、多食材并行调度、自助区取菜，以及语音、LLM 对话和多人点菜。
 
-项目资料见 [文档索引](docs/)、[仿真环境配置指南](docs/development/arm-simulation.md)和[赛前计划](docs/development/pre-hackathon.md)。
+项目资料见[文档索引](docs/)、[单篮调度与模拟控制台](docs/development/basket-demo.md)、[仿真环境配置指南](docs/development/arm-simulation.md)和[赛前计划](docs/development/pre-hackathon.md)。
