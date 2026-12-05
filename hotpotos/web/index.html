@@ -10,39 +10,89 @@
   <script defer src="/chat.js"></script>
 </head>
 <body>
-  <main>
-    <header>
-      <div>
-        <p class="brand">HotpotOS</p>
-        <h1>涮搭子</h1>
+  <header class="topbar">
+    <div class="shell topbar-inner">
+      <a class="wordmark" href="/" aria-label="HotpotOS 首页">
+        <span class="wordmark-icon" aria-hidden="true">涮</span>
+        <span>Hotpot<span class="wordmark-os">OS</span></span>
+      </a>
+      <nav aria-label="控制台导航">
+        <a href="#menu">点菜</a>
+        <a href="#plan">计时计划</a>
+        <a href="#chat">陪聊</a>
+      </nav>
+      <img class="event-mark" src="/ddc2026.svg" alt="DDC2026 地瓜机器人开发者大会">
+    </div>
+  </header>
+
+  <main class="shell">
+    <section class="hero" aria-labelledby="page-title">
+      <div class="hero-content">
+        <div class="hero-status">
+          <span class="connection-dot" id="connection-dot" aria-hidden="true"></span>
+          <span id="mode">等待连接</span>
+          <span class="team-credit">12号队伍 · <strong>云汉龙队</strong> 出品</span>
+          <span id="connection" role="status" hidden></span>
+        </div>
+        <h1 id="page-title">涮搭子<span>.</span></h1>
+        <p>选食材、排顺序，每道菜单独计时。</p>
+        <a class="hero-link" href="#menu">开始选菜 <span aria-hidden="true">↘</span></a>
       </div>
-      <span id="mode" class="mode" hidden></span>
-    </header>
+    </section>
 
-    <div class="panels">
-      <form id="order" class="panel order">
-        <label for="ingredient">选择食材</label>
-        <select id="ingredient" name="ingredient" required disabled>
-          <option value="">请选择食材</option>
-        </select>
-        <button id="start" type="submit" disabled>确认提交</button>
-        <button id="retry" type="button" hidden>重试当前任务</button>
-        <p id="error" role="alert" hidden></p>
-      </form>
+    <div class="workspace">
+      <div class="work-column">
+        <section id="menu" class="panel menu" aria-labelledby="menu-title">
+          <div class="section-heading">
+            <h2 id="menu-title">食材菜单</h2>
+            <span id="menu-count" class="muted"></span>
+          </div>
+          <div id="menu-items" class="dish-grid" aria-busy="true"></div>
+          <p id="menu-message" class="hint">正在载入食材…</p>
+        </section>
 
-      <section class="panel monitor" aria-labelledby="status-label">
-        <h2 id="status-label">当前状态</h2>
-        <p id="current-ingredient" hidden></p>
-        <p id="status" aria-live="polite">等待连接</p>
-        <p id="connection" role="status" hidden></p>
-        <p id="stage" hidden></p>
-        <progress id="progress" aria-label="已完成的任务阶段" max="6" hidden></progress>
-        <p id="task-message" aria-live="polite" hidden></p>
-        <p id="task-id" hidden></p>
+        <section class="panel monitor" aria-labelledby="status-label">
+          <div class="section-heading">
+            <h2 id="status-label">机械臂任务</h2>
+            <span id="status" class="task-status" aria-live="polite">等待连接</span>
+          </div>
+          <div class="monitor-detail">
+            <span id="current-ingredient" hidden></span>
+            <span id="stage" hidden></span>
+          </div>
+          <progress id="progress" aria-label="已完成的任务阶段" max="6" hidden></progress>
+          <p id="task-message" class="task-message" aria-live="polite" hidden></p>
+          <details id="task-detail" class="task-detail" hidden>
+            <summary>任务详情</summary>
+            <p id="task-id"></p>
+          </details>
+        </section>
+      </div>
+
+      <section id="plan" class="panel plan" aria-labelledby="plan-title">
+        <div class="section-heading">
+          <h2 id="plan-title">计时规划</h2>
+          <span id="plan-count" class="count">0 道</span>
+        </div>
+        <p class="hint plan-hint">依次下锅，单道任务回位确认后开始计时。</p>
+        <div id="plan-empty" class="plan-empty">
+          <span class="clock-icon" aria-hidden="true"></span>
+          <strong>还没有选菜</strong>
+          <span>添加食材后可以调整下锅顺序和时长。</span>
+        </div>
+        <ol id="plan-live" class="plan-list" hidden></ol>
+        <p id="plan-notice" class="plan-notice" role="status" hidden></p>
+        <form id="order" class="plan-form">
+          <ol id="plan-draft" class="plan-list" hidden></ol>
+          <button id="start" type="submit" class="primary" disabled>确认计划</button>
+          <button id="retry" type="button" class="primary" hidden>重试当前任务</button>
+          <button id="cancel-pending" type="button" class="secondary" hidden>取消待下锅食材</button>
+          <p id="error" class="form-error" role="alert" hidden></p>
+        </form>
       </section>
     </div>
 
-    <section class="panel chat" aria-labelledby="chat-title">
+    <section id="chat" class="panel chat" aria-labelledby="chat-title">
       <div class="chat-heading">
         <h2 id="chat-title">等锅聊两句</h2>
         <span id="chat-mode" class="mode" hidden></span>
@@ -62,5 +112,16 @@
       <p id="chat-error" class="chat-error" role="alert" hidden></p>
     </section>
   </main>
+
+  <dialog id="confirm-plan" aria-labelledby="confirm-title">
+    <form method="dialog" class="confirm-form">
+      <h2 id="confirm-title">确认本轮下锅顺序</h2>
+      <ol id="confirm-items"></ol>
+      <div class="confirm-actions">
+        <button value="cancel" type="submit" class="secondary" autofocus>返回调整</button>
+        <button value="confirm" type="submit" class="primary">确认并排程</button>
+      </div>
+    </form>
+  </dialog>
 </body>
 </html>

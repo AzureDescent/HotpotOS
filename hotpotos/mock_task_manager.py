@@ -69,8 +69,8 @@ def make_simulated_runner(food_tag_ids, stop, *, fail_detect=False):
 
 
 class MockTaskManager(TaskManager):
-    def __init__(self, food_tag_id, emit, *, fail_detect=False):
-        tags = (food_tag_id,)
+    def __init__(self, food_tag_ids, emit, *, fail_detect=False):
+        tags = (food_tag_ids,) if isinstance(food_tag_ids, int) else tuple(food_tag_ids)
         stop = Event()
         run = make_simulated_runner(tags, stop, fail_detect=fail_detect)
         super().__init__(tags, run, emit, stop=stop)

@@ -59,7 +59,7 @@ def describe_task(task, ingredient, manager_ready, task_mode):
         if not manager_ready:
             return "Task Manager 暂未连接。"
         return "还没有提交食材。选好后可以在控制台确认。"
-    food = ingredient["name"][:80] if task.get("food_tag_id") == ingredient["food_tag_id"] else "当前食材"
+    food = ingredient["name"][:80] if ingredient and task.get("food_tag_id") == ingredient["food_tag_id"] else "当前食材"
     label = f"「{food}」"
     if status in {"submitted", "unconfirmed"}:
         return f"{label}已提交，正在等 Task Manager 确认受理。"
@@ -83,7 +83,7 @@ def describe_task(task, ingredient, manager_ready, task_mode):
 
 def demo_reply(message):
     if any(word in message for word in ("下一轮", "吃什么", "推荐", "搭配")):
-        return "肥牛后可以换点菌菇或青菜，吃起来清爽些。想试更有嚼劲的，就选藕片。"
+        return "想清爽一点，可以搭配菌菇和青菜。想吃点脆的，可以试试藕片。"
     if any(word in message for word in ("辣", "蘸料", "锅底")):
         return "喜欢鲜一点的话，可以试试葱蒜加一点醋。你偏爱麻酱还是香油碟？"
     return "我陪你等这轮。想聊聊喜欢的锅底，还是一起想想下一轮吃什么？"

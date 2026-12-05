@@ -3,20 +3,22 @@
 import argparse
 import json
 import logging
+import math
 import time
 from contextlib import ExitStack
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from threading import Lock
+from threading import Event, Lock, Thread
 
 from hotpotos.chat import ChatAssistant, describe_task, parse_chat
+from hotpotos.menu import DEMO_MENU, SINGLE_FOOD_DEMO, parse_menu, parse_plan
 from hotpotos.mock_task_manager import MockTaskManager
 from hotpotos.task_protocol import (
-    DEMO_FOOD_TAG_ID,
     FEEDBACK_STATUSES,
     TERMINAL_STATUSES,
     parse_request,
+    parse_task_id,
 )
 
 WEB = Path(__file__).with_name("web")
@@ -25,25 +27,104 @@ ASSETS = {
     "/style.css": ("style.css", "text/css"),
     "/console.js": ("console.js", "text/javascript"),
     "/chat.js": ("chat.js", "text/javascript"),
+    "/ddc2026.svg": ("ddc2026.svg", "image/svg+xml"),
+    "/hotpot-hero.webp": ("hotpot-hero.webp", "image/webp"),
 }
 ACK_TIMEOUT_SECONDS = 3
+ACTIVE_PLAN_STATUSES = {"queued", "submitted", "unconfirmed", "accepted", "running", "timing"}
 
 
 class ConsoleTasks:
-    def __init__(self):
+    def __init__(self, clock=time.monotonic):
+        self._clock = clock
         self._lock = Lock()
         self._current_id = None
         self._tasks = {}
         self._ack_deadline = 0
+        self._plan = None
+        self._cook_deadlines = {}
 
     def _snapshot(self, task):
-        if task["status"] == "submitted" and time.monotonic() >= self._ack_deadline:
+        if task["status"] == "submitted" and self._clock() >= self._ack_deadline:
             return {**task, "status": "unconfirmed"}
         return task
 
     def status(self):
         with self._lock:
             return self._snapshot(self._tasks.get(self._current_id, {"status": "idle"}))
+
+    def dashboard(self):
+        with self._lock:
+            current = self._snapshot(self._tasks.get(self._current_id, {"status": "idle"}))
+            return {**current, "plan": self._plan_snapshot()}
+
+    def _plan_snapshot(self):
+        if self._plan is None:
+            return None
+        now = self._clock()
+        rows = []
+        for item in self._plan["items"]:
+            task_id = item["task_id"]
+            row = {**item, **self._snapshot(self._tasks[task_id])}
+            if task_id in self._cook_deadlines:
+                remaining = max(0, math.ceil(self._cook_deadlines[task_id] - now))
+                row.update(status="timing" if remaining else "ready", remaining_seconds=remaining)
+            rows.append(row)
+        states = {row["status"] for row in rows}
+        return {
+            "plan_id": self._plan["plan_id"], "items": rows,
+            "active": bool(states & ACTIVE_PLAN_STATUSES),
+            "paused": "queued" in states and bool(states & {"failed", "rejected"}),
+        }
+
+    def _busy(self):
+        return self._current_id is not None and self._tasks[self._current_id]["status"] not in TERMINAL_STATUSES
+
+    def create_plan(self, plan, client):
+        with self._lock:
+            if self._plan and self._plan["plan_id"] == plan["plan_id"]:
+                if plan == self._plan:
+                    return HTTPStatus.OK, self._plan_snapshot()
+                return HTTPStatus.CONFLICT, {"message": "该计划 ID 已用于其他食材"}
+            previous = self._plan_snapshot()
+            if self._busy() or (previous and previous["active"]):
+                return HTTPStatus.CONFLICT, {"message": "请先处理当前计时计划"}
+            if any(item["task_id"] in self._tasks for item in plan["items"]):
+                return HTTPStatus.CONFLICT, {"message": "计划含已使用的任务 ID"}
+            if not client.ready():
+                return HTTPStatus.SERVICE_UNAVAILABLE, {"message": "等待 Task Manager 连接"}
+            self._plan = plan
+            self._cook_deadlines.clear()
+            for item in plan["items"]:
+                self._tasks[item["task_id"]] = {
+                    "task_id": item["task_id"], "food_tag_id": item["food_tag_id"], "status": "queued",
+                }
+            return HTTPStatus.ACCEPTED, self._plan_snapshot()
+
+    def cancel_pending(self, plan_id):
+        with self._lock:
+            if not self._plan or self._plan["plan_id"] != plan_id:
+                return HTTPStatus.NOT_FOUND, {"message": "找不到该计时计划"}
+            for item in self._plan["items"]:
+                task = self._tasks[item["task_id"]]
+                if task["status"] == "queued":
+                    task["status"] = "skipped"
+            return HTTPStatus.OK, self._plan_snapshot()
+
+    def advance_plan(self, client):
+        with self._lock:
+            if self._plan is None or self._busy():
+                return
+            plan = self._plan_snapshot()
+            # A failed placement holds the rest of the queue for the operator.
+            if plan["paused"]:
+                return
+            item = next((row for row in plan["items"] if row["status"] == "queued"), None)
+            if item is None or not client.ready():
+                return
+            request = {"task_id": item["task_id"], "food_tag_id": item["food_tag_id"]}
+            self._prepare_send(request)
+        self._send(request, client)
 
     def start(self, request, client):
         task_id = request["task_id"]
@@ -52,29 +133,36 @@ class ConsoleTasks:
             if previous is not None:
                 if previous["food_tag_id"] != request["food_tag_id"]:
                     return HTTPStatus.CONFLICT, {"message": "此任务 ID 已关联其他食材"}
+                if previous["status"] in {"queued", "skipped"}:
+                    return HTTPStatus.CONFLICT, {"message": "此任务由计时计划管理"}
                 snapshot = self._snapshot(previous)
                 if snapshot["status"] != "unconfirmed":
                     return HTTPStatus.OK, snapshot
-            elif self._current_id is not None:
-                active = self._tasks[self._current_id]["status"] not in TERMINAL_STATUSES
-                if active:
+            else:
+                plan = self._plan_snapshot()
+                if self._busy() or (plan and plan["active"]):
                     return HTTPStatus.CONFLICT, {"message": "请等待当前任务的结果"}
             if not client.ready():
                 return HTTPStatus.SERVICE_UNAVAILABLE, {"message": "等待 Task Manager 连接"}
-            self._current_id = task_id
-            self._tasks[task_id] = {**request, "status": "submitted"}
-            self._ack_deadline = time.monotonic() + ACK_TIMEOUT_SECONDS
+            self._prepare_send(request)
+        self._send(request, client)
+        with self._lock:
+            return HTTPStatus.ACCEPTED, self._snapshot(self._tasks[task_id])
 
+    def _prepare_send(self, request):
+        self._current_id = request["task_id"]
+        self._tasks[self._current_id] = {**request, "status": "submitted"}
+        self._ack_deadline = self._clock() + ACK_TIMEOUT_SECONDS
+
+    def _send(self, request, client):
         # The local mock can deliver a receipt during submit(), so release the lock first.
         try:
             client.submit(request)
         except Exception:
             logging.exception("Unable to confirm task publication")
             with self._lock:
-                if self._current_id == task_id and self._tasks[task_id]["status"] == "submitted":
+                if self._current_id == request["task_id"] and self._tasks[self._current_id]["status"] == "submitted":
                     self._ack_deadline = 0
-        with self._lock:
-            return HTTPStatus.ACCEPTED, self._snapshot(self._tasks[task_id])
 
     def receive_feedback(self, feedback):
         if not isinstance(feedback, dict):
@@ -85,7 +173,7 @@ class ConsoleTasks:
             return
         with self._lock:
             previous = self._tasks.get(task_id)
-            if previous is None or previous["status"] in TERMINAL_STATUSES:
+            if previous is None or previous["status"] in TERMINAL_STATUSES | {"queued", "skipped"}:
                 return
             if feedback.get("food_tag_id", previous["food_tag_id"]) != previous["food_tag_id"]:
                 return
@@ -108,6 +196,16 @@ class ConsoleTasks:
                 "status": status,
                 **details,
             }
+            if status == "succeeded" and self._plan is not None:
+                for item in self._plan["items"]:
+                    if item["task_id"] == task_id:
+                        self._cook_deadlines[task_id] = self._clock() + item["cook_seconds"]
+                        break
+
+
+def run_plan_queue(tasks, client, stop):
+    while not stop.wait(0.25):
+        tasks.advance_plan(client)
 
 
 class ConsoleHandler(BaseHTTPRequestHandler):
@@ -125,12 +223,12 @@ class ConsoleHandler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path == "/api/status":
             self.send_json(HTTPStatus.OK, {
-                **self.server.tasks.status(),
+                **self.server.tasks.dashboard(),
                 "mode": self.server.mode,
                 "manager_ready": self.server.task_client.ready(),
             })
         elif self.path == "/api/ingredients":
-            self.send_json(HTTPStatus.OK, [self.server.ingredient])
+            self.send_json(HTTPStatus.OK, list(self.server.menu.values()))
         elif self.path == "/api/chat":
             self.send_json(HTTPStatus.OK, {"mode": self.server.chat.mode})
         elif self.path in ASSETS:
@@ -143,17 +241,35 @@ class ConsoleHandler(BaseHTTPRequestHandler):
         if self.path == "/api/chat":
             self.chat()
             return
+        if self.path in {"/api/plan", "/api/plan/cancel"}:
+            self.handle_plan()
+            return
         if self.path != "/api/start":
             self.send_error(HTTPStatus.NOT_FOUND)
             return
         try:
             request = parse_request(self.read_json(256))
-            if request["food_tag_id"] != self.server.ingredient["food_tag_id"]:
+            if request["food_tag_id"] not in self.server.menu:
                 raise ValueError
         except (ValueError, RecursionError):
             self.send_json(HTTPStatus.BAD_REQUEST, {"message": "任务 ID 或食材标签无效"})
             return
         status, result = self.server.tasks.start(request, self.server.task_client)
+        self.send_json(status, result)
+
+    def handle_plan(self):
+        try:
+            payload = self.read_json(4096)
+            if self.path == "/api/plan":
+                plan = parse_plan(payload, self.server.menu)
+                status, result = self.server.tasks.create_plan(plan, self.server.task_client)
+            else:
+                if not isinstance(payload, dict) or payload.keys() != {"plan_id"}:
+                    raise ValueError
+                status, result = self.server.tasks.cancel_pending(parse_task_id(payload["plan_id"]))
+        except (ValueError, RecursionError):
+            self.send_json(HTTPStatus.BAD_REQUEST, {"message": "食材或计时时长无效"})
+            return
         self.send_json(status, result)
 
     def read_json(self, limit):
@@ -168,8 +284,9 @@ class ConsoleHandler(BaseHTTPRequestHandler):
         except (ValueError, RecursionError):
             self.send_json(HTTPStatus.BAD_REQUEST, {"message": "请输入 1–300 个字符"})
             return
+        task = self.server.tasks.status()
         task_summary = describe_task(
-            self.server.tasks.status(), self.server.ingredient,
+            task, self.server.menu.get(task.get("food_tag_id")),
             self.server.task_client.ready(), self.server.mode,
         )
         self.send_json(HTTPStatus.OK, self.server.chat.reply(messages, task_summary))
@@ -180,21 +297,36 @@ def main():
     parser.add_argument("--port", type=int, default=8000)
     parser.add_argument("--mode", choices=("mock", "ros-mock", "ros"), default="mock")
     parser.add_argument("--food-tag-id", type=int)
-    parser.add_argument("--food-name", default="肥牛卷")
+    parser.add_argument("--food-name")
+    parser.add_argument("--cook-seconds", type=int, help="default countdown for a single food entry")
+    parser.add_argument("--menu", type=Path, help="JSON menu with tag IDs, names and cook seconds")
     parser.add_argument("--mock-fail", choices=("detect",))
     args = parser.parse_args()
-    if args.mode == "ros" and args.food_tag_id is None:
-        parser.error("--mode ros requires the actual --food-tag-id")
-    if args.food_tag_id is not None and args.food_tag_id < 0:
-        parser.error("--food-tag-id must be nonnegative")
+    if args.mode == "ros" and args.food_tag_id is None and args.menu is None:
+        parser.error("--mode ros requires an actual --food-tag-id or --menu")
+    if args.menu and any(value is not None for value in (args.food_tag_id, args.food_name, args.cook_seconds)):
+        parser.error("choose either --menu or the single food flags")
     if args.mock_fail and args.mode != "mock":
         parser.error("--mock-fail is for local mock mode")
-    food_tag_id = DEMO_FOOD_TAG_ID if args.food_tag_id is None else args.food_tag_id
+    use_demo_menu = args.mode == "mock" and all(
+        value is None for value in (args.food_tag_id, args.food_name, args.cook_seconds)
+    )
+    try:
+        if args.menu:
+            menu = parse_menu(json.loads(args.menu.read_text(encoding="utf-8")))
+        elif use_demo_menu:
+            menu = parse_menu(DEMO_MENU)
+        else:
+            overrides = {"food_tag_id": args.food_tag_id, "name": args.food_name, "cook_seconds": args.cook_seconds}
+            selected = {key: value for key, value in overrides.items() if value is not None}
+            menu = parse_menu([{**SINGLE_FOOD_DEMO, **selected}])
+    except (OSError, ValueError, RecursionError) as error:
+        parser.error(f"invalid menu: {error}")
     tasks = ConsoleTasks()
 
     with ExitStack() as stack:
         if args.mode == "mock":
-            client = MockTaskManager(food_tag_id, tasks.receive_feedback, fail_detect=bool(args.mock_fail))
+            client = MockTaskManager(menu, tasks.receive_feedback, fail_detect=bool(args.mock_fail))
             stack.callback(client.close)
         else:
             try:
@@ -207,8 +339,13 @@ def main():
         server.tasks = tasks
         server.task_client = client
         server.mode = args.mode
-        server.ingredient = {"food_tag_id": food_tag_id, "name": args.food_name}
+        server.menu = menu
         server.chat = ChatAssistant()
+        stop_queue = Event()
+        queue_worker = Thread(target=run_plan_queue, args=(tasks, client, stop_queue), daemon=True)
+        queue_worker.start()
+        stack.callback(queue_worker.join)
+        stack.callback(stop_queue.set)
         print(f"HotpotOS ({args.mode}) http://127.0.0.1:{server.server_port}", flush=True)
         try:
             server.serve_forever()

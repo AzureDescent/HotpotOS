@@ -13,7 +13,9 @@ python3 -m hotpotos.console --mode mock
 python3 -m hotpotos.console --mode mock --mock-fail detect --port 8001
 ```
 
-分别打开终端显示的地址。选择食材并确认后，成功场景依次显示受理、检测、取食材、放入锅位和回位，最后显示「任务成功」。失败场景在检测阶段显示「任务失败」和原因。浏览器刷新会从同一个 Web 后端恢复任务和结果。Ctrl+C 停止服务。
+分别打开终端显示的地址。默认 mock 菜单包含鱼丸、土豆块和玉米段。点击菜卡添加，调整下锅顺序及秒数，然后确认计划。机械臂任务按列表顺序逐个提交，每道菜收到回位成功后开始各自的倒计时。多个倒计时可以重叠，计时到点后由现场人员检查和取用。
+
+检测或放置失败会暂停余下食材，可以取消待下锅的部分。运行中的动作和已开始的计时继续显示。浏览器刷新会从同一个 Web 后端恢复计划和进度。计划保存在 Web 进程内，Ctrl+C 停止服务。 [多食材验证记录](../experiments/multi-food-console-smoke.md)
 
 #### RDK X5 验证 ROS 2 接线
 
@@ -48,9 +50,33 @@ python3 -m hotpotos.console --mode ros --food-tag-id "$FOOD_TAG_ID" --food-name 
 
 实机先用冷锅和空篮，按现场验证过的停机方式操作。同一 ROS 域只启动一个 Task Manager。任务成功以 v0.4 的 `RETURN` 完成为准。
 
+#### 多食材菜单
+
+`--menu` 读取 JSON 菜单，包含标签 ID、菜名和默认秒数。下面的 ID 与秒数用于模拟演示，实机请填写现场标签并确认计时参数。每个标签在一轮计划里出现一次。
+
+```json
+[
+  {"food_tag_id":7,"name":"鱼丸","cook_seconds":240},
+  {"food_tag_id":8,"name":"土豆块","cook_seconds":360},
+  {"food_tag_id":9,"name":"玉米段","cook_seconds":480}
+]
+```
+
+将示例保存到 `/tmp/hotpotos-menu.json` 后，可以用两个已加载 Humble 的终端联调多食材。Task Manager 的允许列表与 Web 菜单使用相同标签。
+
+```bash
+ROS_DOMAIN_ID=41 python3 -m hotpotos.task_manager --simulate --food-tag-id 7 --food-tag-id 8 --food-tag-id 9
+```
+
+```bash
+ROS_DOMAIN_ID=41 python3 -m hotpotos.console --mode ros-mock --menu /tmp/hotpotos-menu.json
+```
+
+实机用同一菜单格式和 `--mode ros`，单菜品入口可用 `--cook-seconds` 设置默认时长。网页显示的计时用于提示，完成状态以现场检查为准。
+
 #### 接口和文件层次
 
-浏览器通过 `GET /api/ingredients` 获取菜单，`POST /api/start` 提交 `task_id` 和 `food_tag_id`，并轮询 `GET /api/status`。HTTP 的 `202` 表示 Web 后端已收到提交，Task Manager 的 `accepted` 反馈表示已受理。Web 后端保存当前状态供页面刷新读取。
+浏览器通过 `GET /api/ingredients` 获取菜单，`POST /api/plan` 确认多食材计划，`GET /api/status` 读取任务和每道菜的计时。受理状态待确认时，`POST /api/start` 仍可用原任务 ID 重试。Task Manager 接收的请求仍只有 `task_id` 与 `food_tag_id`。HTTP 的 `202` 表示 Web 后端已收到提交，Task Manager 的 `accepted` 反馈表示已受理。
 
 | ROS 2 Topic | 发布方 → 订阅方 | JSON 内容 |
 |---|---|---|

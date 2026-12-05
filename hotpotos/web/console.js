@@ -1,99 +1,209 @@
-const form = document.querySelector("#order");
-const ingredient = document.querySelector("#ingredient");
-const start = document.querySelector("#start");
-const retry = document.querySelector("#retry");
-const status = document.querySelector("#status");
-const mode = document.querySelector("#mode");
-const connection = document.querySelector("#connection");
-const currentIngredient = document.querySelector("#current-ingredient");
-const stage = document.querySelector("#stage");
-const progress = document.querySelector("#progress");
-const taskMessage = document.querySelector("#task-message");
-const taskId = document.querySelector("#task-id");
-const error = document.querySelector("#error");
+const byId = id => document.getElementById(id);
+const order = byId("order");
+const start = byId("start");
+const retry = byId("retry");
+const cancelPending = byId("cancel-pending");
+const dialog = byId("confirm-plan");
+const error = byId("error");
+const menuItems = byId("menu-items");
+const planDraft = byId("plan-draft");
+const planLive = byId("plan-live");
 
 const ingredients = new Map();
+const menuButtons = new Map();
+const dishIcons = new Map([["鱼丸", "🍢"], ["土豆块", "🥔"], ["玉米段", "🌽"]]);
+const draft = [];
 const stageLabels = {
-  DETECT: "检测",
-  MOVE_TO_FOOD: "移向食材",
-  GRAB: "夹取",
-  MOVE_TO_POT: "移向锅位",
-  RELEASE: "释放",
-  RETURN: "回位",
+  DETECT: "检测", MOVE_TO_FOOD: "移向食材", GRAB: "夹取",
+  MOVE_TO_POT: "移向锅位", RELEASE: "释放", RETURN: "回位",
 };
 const subStageLabels = {
-  look_at_pot: "观察锅位",
-  look_at_food: "观察食材",
-  return_from_detection: "结束观测并回位",
-  retreat: "撤离锅位",
-  go_home: "回零位",
+  look_at_pot: "观察锅位", look_at_food: "观察食材", return_from_detection: "结束观测并回位",
+  retreat: "撤离锅位", go_home: "回零位",
 };
 const statusLabels = {
-  idle: "请选择食材",
-  submitted: "等待受理",
-  unconfirmed: "受理待确认",
-  accepted: "已受理",
-  running: "执行中",
-  succeeded: "任务成功",
-  failed: "任务失败",
-  rejected: "任务未受理",
+  idle: "等待选菜", submitted: "等待受理", unconfirmed: "受理待确认", accepted: "已受理",
+  running: "执行中", succeeded: "回位完成", failed: "任务失败", rejected: "任务未受理",
+  queued: "待下锅", timing: "计时中", ready: "计时到点", skipped: "已取消",
 };
 const activeStatuses = new Set(["submitted", "unconfirmed", "accepted", "running"]);
 const modeLabels = {mock: "模拟模式", "ros-mock": "ROS 2 模拟模式", ros: "ROS 2 实机模式"};
 
-let state = {status: "idle"};
+let state = {status: "idle", plan: null};
 let connected = false;
-let managerReady = false;
+let sending = false;
+let pendingPlan = null;
 let menuLoaded = false;
-let submitting = false;
-let pendingRequest = null;
+let renderedPlan;
 let revision = 0;
 
-function show(element, message) {
-  if (element.textContent !== message) element.textContent = message;
-  element.hidden = !message;
+function element(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
 }
 
-function retryRequest() {
-  if (state.status === "unconfirmed") {
-    return {task_id: state.task_id, food_tag_id: state.food_tag_id};
-  }
-  return activeStatuses.has(state.status) ? null : pendingRequest;
+function show(node, message) {
+  if (node.textContent !== message) node.textContent = message;
+  node.hidden = !message;
+}
+
+function formatTime(seconds) {
+  const minutes = String(Math.floor(seconds / 60)).padStart(2, "0");
+  return `${minutes}:${String(seconds % 60).padStart(2, "0")}`;
+}
+
+function foodName(tag) {
+  return ingredients.get(tag)?.name ?? `食材 ${tag}`;
+}
+
+function validDraft() {
+  return draft.length > 0 && draft.every(({cook_seconds}) =>
+    Number.isInteger(cook_seconds) && cook_seconds >= 1 && cook_seconds <= 3600);
 }
 
 function updateControls() {
-  const ready = connected && managerReady && menuLoaded && !submitting;
-  const canRetry = Boolean(retryRequest());
-  ingredient.disabled = !ready || activeStatuses.has(state.status) || canRetry;
-  start.disabled = ingredient.disabled || !ingredient.value;
+  const busy = state.plan?.active || activeStatuses.has(state.status);
+  const editable = !busy && !sending && !pendingPlan;
+  const canSend = connected && state.manager_ready && !sending;
+  for (const [tag, button] of menuButtons) {
+    const selected = draft.some(item => item.food_tag_id === tag);
+    button.disabled = !editable;
+    button.setAttribute("aria-pressed", String(selected));
+    button.querySelector(".dish-add").textContent = selected ? "✓" : "+";
+  }
+  for (const field of planDraft.querySelectorAll("button, input")) {
+    field.disabled = !editable || field.dataset.unavailable === "true";
+  }
+  const canRetry = Boolean(pendingPlan) || state.status === "unconfirmed";
   retry.hidden = !canRetry;
-  retry.disabled = !ready;
-  show(connection, connected
-    ? (managerReady ? "" : "等待 Task Manager 连接")
-    : "等待 Web 后端连接");
+  retry.textContent = pendingPlan ? "重试提交计划" : "重试当前任务";
+  retry.disabled = !canSend;
+  start.hidden = Boolean(canRetry || busy);
+  start.disabled = !canSend || !editable || !validDraft();
+  cancelPending.hidden = !state.plan?.items.some(item => item.status === "queued");
+  cancelPending.disabled = !connected || sending;
+  show(byId("connection"), connected
+    ? (state.manager_ready ? "" : "等待 Task Manager")
+    : "等待 Web 后端");
+  byId("connection-dot").dataset.online = String(Boolean(connected && state.manager_ready));
 }
 
-function renderStatus(result) {
-  state = result;
-  if (pendingRequest && pendingRequest.task_id === state.task_id) {
-    pendingRequest = null;
-    show(error, "");
-  }
-  const item = ingredients.get(state.food_tag_id);
-  show(currentIngredient, item?.name ?? "");
-  show(status, pendingRequest && !activeStatuses.has(state.status)
-    ? "受理待确认"
-    : (statusLabels[state.status] ?? state.status));
+function renderTask() {
+  show(byId("mode"), modeLabels[state.mode] ?? "等待连接");
+  show(byId("current-ingredient"), state.food_tag_id === undefined ? "" : foodName(state.food_tag_id));
+  const status = byId("status");
+  show(status, statusLabels[state.status] ?? state.status);
   status.dataset.status = state.status;
-
-  const labels = [state.fsm, stageLabels[state.stage] ?? state.stage,
-    subStageLabels[state.sub_stage] ?? state.sub_stage];
-  show(stage, labels.filter(Boolean).join(" / "));
+  show(byId("stage"), [
+    stageLabels[state.stage] ?? state.stage,
+    subStageLabels[state.sub_stage] ?? state.sub_stage,
+  ].filter(Boolean).join(" · "));
   const step = Object.keys(stageLabels).indexOf(state.stage);
+  const progress = byId("progress");
   progress.hidden = step < 0;
-  if (!progress.hidden) progress.value = state.status === "succeeded" ? progress.max : step;
-  show(taskMessage, [state.message, state.error_code].filter(Boolean).join(" · "));
-  show(taskId, state.task_id ? `任务 ID ${state.task_id}` : "");
+  if (step >= 0) progress.value = state.status === "succeeded" ? progress.max : step;
+  show(byId("task-message"), [state.message, state.error_code].filter(Boolean).join(" · "));
+  byId("task-detail").hidden = !state.task_id;
+  show(byId("task-id"), state.task_id ? `任务 ID ${state.task_id}` : "");
+}
+
+function planRow(item, index) {
+  const row = element("li", "plan-row");
+  const body = element("div", "plan-row-body");
+  const side = element("div", "plan-row-side");
+  body.append(element("strong", "", foodName(item.food_tag_id)));
+  row.append(element("span", "plan-index", String(index + 1).padStart(2, "0")), body, side);
+  return {row, body, side};
+}
+
+function renderPlan() {
+  const plan = state.plan?.active || !draft.length ? state.plan : null;
+  const key = JSON.stringify(plan);
+  if (key !== renderedPlan) {
+    renderedPlan = key;
+    planLive.replaceChildren();
+    for (const [index, item] of (plan?.items ?? []).entries()) {
+      const {row, body, side} = planRow(item, index);
+      row.dataset.state = item.status;
+      const label = item.status === "queued" && plan.paused ? "已暂停" : statusLabels[item.status];
+      const detail = item.message || (activeStatuses.has(item.status) ? stageLabels[item.stage] : "");
+      if (detail && detail !== label) body.append(element("span", "hint", detail));
+      const inactive = ["failed", "rejected", "skipped"].includes(item.status);
+      const time = inactive ? "—" : formatTime(item.remaining_seconds ?? item.cook_seconds);
+      side.append(element("strong", "plan-time", time), element("span", "hint", label));
+      if (item.status === "timing") {
+        const meter = element("progress", "plan-meter");
+        meter.max = item.cook_seconds;
+        meter.value = item.cook_seconds - item.remaining_seconds;
+        meter.setAttribute("aria-label", `${foodName(item.food_tag_id)}计时进度`);
+        row.append(meter);
+      }
+      planLive.append(row);
+    }
+  }
+  planLive.hidden = !plan;
+  byId("plan-empty").hidden = Boolean(plan || draft.length);
+  byId("plan-count").textContent = `${plan?.items.length ?? draft.length} 道`;
+  const due = plan?.items.filter(item => item.status === "ready").map(item => foodName(item.food_tag_id)) ?? [];
+  show(byId("plan-notice"), [
+    plan?.paused ? "本轮任务失败，待下锅食材已暂停。" : "",
+    due.length ? `${due.join("、")}计时到点，请检查后取用。` : "",
+  ].filter(Boolean).join(" "));
+}
+
+function moveDraft(index, offset) {
+  const target = index + offset;
+  if (target < 0 || target >= draft.length) return;
+  [draft[index], draft[target]] = [draft[target], draft[index]];
+  renderDraft();
+  const row = planDraft.children[target];
+  (row.querySelector(`[data-move="${offset}"]:not(:disabled)`) ??
+    row.querySelector("input")).focus();
+}
+
+function renderDraft() {
+  planDraft.replaceChildren();
+  for (const [index, item] of draft.entries()) {
+    const {row, body, side} = planRow(item, index);
+    const duration = element("label", "duration");
+    const input = element("input");
+    input.type = "number";
+    input.min = "1";
+    input.max = "3600";
+    input.value = Number.isInteger(item.cook_seconds) ? item.cook_seconds : "";
+    input.setAttribute("aria-label", `${foodName(item.food_tag_id)}计时秒数`);
+    input.addEventListener("input", () => {
+      item.cook_seconds = input.valueAsNumber;
+      updateControls();
+    });
+    duration.append(input, element("span", "", "秒"));
+    body.append(duration);
+    const actions = element("div", "row-actions");
+    for (const [offset, symbol, label] of [[-1, "↑", "上移"], [1, "↓", "下移"]]) {
+      const button = element("button", "", symbol);
+      button.type = "button";
+      button.dataset.move = offset;
+      button.dataset.unavailable = String(index + offset < 0 || index + offset >= draft.length);
+      button.setAttribute("aria-label", `${label}${foodName(item.food_tag_id)}`);
+      button.addEventListener("click", () => moveDraft(index, offset));
+      actions.append(button);
+    }
+    const remove = element("button", "", "×");
+    remove.type = "button";
+    remove.setAttribute("aria-label", `移除${foodName(item.food_tag_id)}`);
+    remove.addEventListener("click", () => {
+      draft.splice(index, 1);
+      renderDraft();
+      menuButtons.get(item.food_tag_id)?.focus();
+    });
+    actions.append(remove);
+    side.append(actions);
+    planDraft.append(row);
+  }
+  planDraft.hidden = !draft.length;
+  renderPlan();
   updateControls();
 }
 
@@ -102,9 +212,45 @@ async function loadMenu() {
   if (!response.ok) throw new Error("menu unavailable");
   for (const item of await response.json()) {
     ingredients.set(item.food_tag_id, item);
-    ingredient.add(new Option(item.name, item.food_tag_id));
+    const card = element("button", "dish-card");
+    card.type = "button";
+    card.setAttribute("aria-label", item.name);
+    const symbol = dishIcons.get(item.name) ?? (/牛|肉|羊|猪/.test(item.name) ? "🥩" :
+      /菇|菌/.test(item.name) ? "🍄" : /菜|笋/.test(item.name) ? "🥬" : "🍲");
+    const art = element("span", "dish-art", symbol);
+    const add = element("span", "dish-add", "+");
+    art.setAttribute("aria-hidden", "true");
+    add.setAttribute("aria-hidden", "true");
+    const copy = element("span", "dish-copy");
+    copy.append(element("strong", "", item.name), element("small", "", `默认 ${formatTime(item.cook_seconds)}`));
+    card.append(art, copy, add);
+    card.addEventListener("click", () => {
+      const index = draft.findIndex(entry => entry.food_tag_id === item.food_tag_id);
+      if (index >= 0) draft.splice(index, 1);
+      else draft.push({food_tag_id: item.food_tag_id, cook_seconds: item.cook_seconds});
+      show(error, "");
+      renderDraft();
+    });
+    menuButtons.set(item.food_tag_id, card);
+    menuItems.append(card);
   }
+  menuItems.setAttribute("aria-busy", "false");
+  show(byId("menu-message"), "");
+  show(byId("menu-count"), `${ingredients.size} 道食材`);
   menuLoaded = true;
+}
+
+function applyView(result) {
+  state = result;
+  if (pendingPlan && state.plan?.plan_id === pendingPlan.plan_id) {
+    pendingPlan = null;
+    draft.length = 0;
+    show(error, "");
+    renderDraft();
+  }
+  renderTask();
+  renderPlan();
+  updateControls();
 }
 
 async function poll() {
@@ -114,68 +260,82 @@ async function poll() {
     const response = await fetch("/api/status", {signal: AbortSignal.timeout(5000)});
     if (!response.ok) throw new Error("status unavailable");
     const result = await response.json();
-    if (requestRevision === revision && !submitting) {
+    if (requestRevision === revision && !sending) {
       connected = true;
-      managerReady = result.manager_ready;
-      show(mode, modeLabels[result.mode] ?? "");
-      renderStatus(result);
+      applyView(result);
     }
   } catch {
-    if (requestRevision === revision && !submitting) {
+    if (requestRevision === revision && !sending) {
       connected = false;
+      if (!menuLoaded) show(byId("menu-message"), "正在等待菜单连接…");
       updateControls();
     }
   } finally {
-    window.setTimeout(poll, 300);
+    window.setTimeout(poll, 320);
   }
 }
 
-async function sendTask(request) {
-  submitting = true;
+async function send(path, payload) {
+  sending = true;
   revision += 1;
   show(error, "");
+  if (path === "/api/plan") pendingPlan = payload;
   updateControls();
   try {
-    const response = await fetch("/api/start", {
+    const response = await fetch(path, {
       method: "POST",
       headers: {"Content-Type": "application/json"},
-      body: JSON.stringify(request),
+      body: JSON.stringify(payload),
       signal: AbortSignal.timeout(5000),
     });
     const result = await response.json();
-    if (response.ok) {
-      pendingRequest = null;
-      renderStatus(result);
+    if (!response.ok) {
+      if (path === "/api/plan") pendingPlan = null;
+      show(error, result.message || "操作未受理");
+    } else if (path !== "/api/start") {
+      applyView({...state, plan: result});
     } else {
-      show(error, result.message);
+      applyView({...state, ...result});
     }
   } catch {
-    pendingRequest = request;
     connected = false;
-    renderStatus(state);
-    show(error, "未收到提交回执，请等待连接恢复");
+    show(error, "未收到回执，连接恢复后可重试。");
   } finally {
-    submitting = false;
+    sending = false;
     updateControls();
   }
 }
 
-ingredient.addEventListener("change", () => {
-  show(error, "");
-  updateControls();
-});
-
-form.addEventListener("submit", (event) => {
+order.addEventListener("submit", event => {
   event.preventDefault();
   if (start.disabled) return;
-  const item = ingredients.get(Number(ingredient.value));
-  if (!item || !window.confirm(`确认提交「${item.name}」？`)) return;
-  sendTask({task_id: window.crypto.randomUUID(), food_tag_id: item.food_tag_id});
+  const summary = byId("confirm-items");
+  summary.replaceChildren(...draft.map(item =>
+    element("li", "", `${foodName(item.food_tag_id)} · ${formatTime(item.cook_seconds)}`)));
+  dialog.returnValue = "cancel";
+  dialog.showModal();
+});
+
+dialog.addEventListener("close", () => {
+  if (dialog.returnValue !== "confirm" || start.disabled) return;
+  send("/api/plan", {
+    plan_id: crypto.randomUUID(),
+    items: draft.map(item => ({...item, task_id: crypto.randomUUID()})),
+  });
 });
 
 retry.addEventListener("click", () => {
-  const request = retryRequest();
-  if (request && !retry.disabled) sendTask(request);
+  if (retry.disabled) return;
+  if (pendingPlan) send("/api/plan", pendingPlan);
+  else if (state.status === "unconfirmed") {
+    send("/api/start", {task_id: state.task_id, food_tag_id: state.food_tag_id});
+  }
+});
+
+cancelPending.addEventListener("click", () => {
+  if (state.plan && window.confirm("取消本轮尚未下锅的食材？")) {
+    send("/api/plan/cancel", {plan_id: state.plan.plan_id});
+  }
 });
 
 poll();
