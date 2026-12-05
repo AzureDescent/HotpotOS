@@ -39,4 +39,4 @@ python3 -m hotpotos.console --mode mock --mock-fail detect --port 8001
 
 成功用例在回零后显示「任务成功」。故障用例在「观察食材」阶段显示未检测到食材标签。用 ROS 2 运行同一 mock 见 [Task Manager 接线](basket-demo.md#rdk-x5-验证-ros-2-接线)。
 
-当前仓库提供 Python 调用接口及模拟实现。接真实节点时需要队友的 ROS 2 服务类型、字段和现场标定配置。 [状态机验证记录](../experiments/global-planner-smoke.md)
+实机入口通过 HotPotter 的 ROS 2 Action 和 Service 调用 Planner。联调前加载 HotPotter 工作区并核对现场标定配置。 [实机启动说明](task-manager.md#连接实际工作站) · [状态机验证记录](../experiments/global-planner-smoke.md)

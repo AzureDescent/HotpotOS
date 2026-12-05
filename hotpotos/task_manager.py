@@ -214,6 +214,12 @@ class TaskManager:
             self._record({**result, **request}, recovery_required=needs_recovery)
 
 
+def default_state_db(*, simulate=False):
+    state_dir = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state")
+    filename = "simulated-tasks.sqlite3" if simulate else "tasks.sqlite3"
+    return state_dir / "hotpotos" / filename
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group(required=True)
@@ -226,10 +232,7 @@ def main():
     tags = args.food_tag_id or ([DEMO_FOOD_TAG_ID] if args.simulate else [])
     if not tags or any(tag < 0 for tag in tags):
         parser.error("provide one or more nonnegative --food-tag-id values")
-    state_db = args.state_db
-    if state_db is None:
-        state_dir = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state")
-        state_db = state_dir / "hotpotos" / ("simulated-tasks.sqlite3" if args.simulate else "tasks.sqlite3")
+    state_db = args.state_db or default_state_db(simulate=args.simulate)
 
     if args.adapter:
         module, separator, name = args.adapter.partition(":")

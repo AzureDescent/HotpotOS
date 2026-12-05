@@ -33,12 +33,16 @@ ROS_DOMAIN_ID=41 python3 -m hotpotos.console --mode ros-mock --food-tag-id 7
 
 ## 连接实际工作站
 
-实际接入时，请队友提供 Detector 和 Control 的 ROS 服务类型及现场标定。工作站适配模块提供 `build_planner(node)`，用传入的 ROS 节点构建客户端，返回已经配置好的 `GlobalPlanner`。适配器应通过执行器接收异步服务反馈，并按 Planner 给出的期限结束等待。
+实机入口使用现有的 `hotpotter_msgs`、Detector 和 Control 适配器。加载 ROS 2 Humble 和包含这些接口的 HotPotter 工作区，核对并示教 `config/planner_real.yaml` 中的工位配置，再用实际识别到的食材标签启动。
 
 ```bash
-python3 -m hotpotos.task_manager --adapter station_adapter:build_planner --food-tag-id "$FOOD_TAG_ID"
+source /opt/ros/humble/setup.bash
+source ~/Workspace/HotPotter/ros2_ws/install/setup.bash
+python3 -m hotpotos.real_task_manager --config config/planner_real.yaml --food-tag-id "$FOOD_TAG_ID"
 ```
 
-`station_adapter` 是现场适配模块，`FOOD_TAG_ID` 填已确认的菜品标签 ID。多个菜品可重复使用 `--food-tag-id`。启动 Web 时使用 `--mode ros` 并传同一个标签 ID。第一轮使用已经核对过停机方式的冷锅空篮工位。
+`FOOD_TAG_ID` 填已确认的菜品标签 ID。多个菜品可重复使用 `--food-tag-id`，或统一写在 YAML 的 `food_tag_ids` 中。启动 Web 时使用 `--mode ros` 并传同一个标签 ID。第一轮使用已经核对过停机方式的冷锅空篮工位。
+
+自定义工作站适配模块可以继续用 `python3 -m hotpotos.task_manager --adapter station_adapter:build_planner --food-tag-id "$FOOD_TAG_ID"` 启动。工厂用传入的 ROS 节点构建客户端并返回 `GlobalPlanner`。
 
 见 [Task Manager 验证记录](../experiments/task-manager-smoke.md)。
