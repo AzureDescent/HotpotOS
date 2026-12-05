@@ -7,6 +7,7 @@
   <title>HotpotOS · 涮搭子</title>
   <link rel="stylesheet" href="/style.css">
   <script defer src="/console.js"></script>
+  <script defer src="/chat.js"></script>
 </head>
 <body>
   <main>
@@ -40,6 +41,26 @@
         <p id="task-id" hidden></p>
       </section>
     </div>
+
+    <section class="panel chat" aria-labelledby="chat-title">
+      <div class="chat-heading">
+        <h2 id="chat-title">等锅聊两句</h2>
+        <span id="chat-mode" class="mode" hidden></span>
+      </div>
+      <div id="chat-log" class="chat-log" role="log" aria-label="对话记录" aria-live="polite">
+        <p class="chat-line assistant">等菜的时候，我陪你聊两句。</p>
+      </div>
+      <div class="chat-prompts" aria-label="常用问题">
+        <button type="button">现在到哪一步了？</button>
+        <button type="button">下一轮吃什么？</button>
+      </div>
+      <form id="chat-form" class="chat-form">
+        <input id="chat-input" type="text" aria-label="陪聊消息" placeholder="聊点什么？" maxlength="300" required>
+        <button id="chat-send" type="submit">发送</button>
+      </form>
+      <p id="chat-pending" class="chat-pending" role="status" hidden>涮搭子正在回复…</p>
+      <p id="chat-error" class="chat-error" role="alert" hidden></p>
+    </section>
   </main>
 </body>
 </html>

@@ -10,6 +10,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Lock
 
+from hotpotos.chat import ChatAssistant, describe_task, parse_chat
 from hotpotos.mock_task_manager import MockTaskManager
 from hotpotos.task_protocol import (
     DEMO_FOOD_TAG_ID,
@@ -23,6 +24,7 @@ ASSETS = {
     "/": ("index.html", "text/html"),
     "/style.css": ("style.css", "text/css"),
     "/console.js": ("console.js", "text/javascript"),
+    "/chat.js": ("chat.js", "text/javascript"),
 }
 ACK_TIMEOUT_SECONDS = 3
 
@@ -129,6 +131,8 @@ class ConsoleHandler(BaseHTTPRequestHandler):
             })
         elif self.path == "/api/ingredients":
             self.send_json(HTTPStatus.OK, [self.server.ingredient])
+        elif self.path == "/api/chat":
+            self.send_json(HTTPStatus.OK, {"mode": self.server.chat.mode})
         elif self.path in ASSETS:
             name, content_type = ASSETS[self.path]
             self.send_content(HTTPStatus.OK, (WEB / name).read_bytes(), content_type)
@@ -136,14 +140,14 @@ class ConsoleHandler(BaseHTTPRequestHandler):
             self.send_error(HTTPStatus.NOT_FOUND)
 
     def do_POST(self):
+        if self.path == "/api/chat":
+            self.chat()
+            return
         if self.path != "/api/start":
             self.send_error(HTTPStatus.NOT_FOUND)
             return
         try:
-            size = int(self.headers.get("Content-Length", "0"))
-            if self.headers.get_content_type() != "application/json" or not 0 < size <= 256:
-                raise ValueError
-            request = parse_request(json.loads(self.rfile.read(size)))
+            request = parse_request(self.read_json(256))
             if request["food_tag_id"] != self.server.ingredient["food_tag_id"]:
                 raise ValueError
         except (ValueError, RecursionError):
@@ -151,6 +155,24 @@ class ConsoleHandler(BaseHTTPRequestHandler):
             return
         status, result = self.server.tasks.start(request, self.server.task_client)
         self.send_json(status, result)
+
+    def read_json(self, limit):
+        size = int(self.headers.get("Content-Length", "0"))
+        if self.headers.get_content_type() != "application/json" or not 0 < size <= limit:
+            raise ValueError("invalid JSON request size or content type")
+        return json.loads(self.rfile.read(size))
+
+    def chat(self):
+        try:
+            messages = parse_chat(self.read_json(65536))
+        except (ValueError, RecursionError):
+            self.send_json(HTTPStatus.BAD_REQUEST, {"message": "请输入 1–300 个字符"})
+            return
+        task_summary = describe_task(
+            self.server.tasks.status(), self.server.ingredient,
+            self.server.task_client.ready(), self.server.mode,
+        )
+        self.send_json(HTTPStatus.OK, self.server.chat.reply(messages, task_summary))
 
 
 def main():
@@ -186,6 +208,7 @@ def main():
         server.task_client = client
         server.mode = args.mode
         server.ingredient = {"food_tag_id": food_tag_id, "name": args.food_name}
+        server.chat = ChatAssistant()
         print(f"HotpotOS ({args.mode}) http://127.0.0.1:{server.server_port}", flush=True)
         try:
             server.serve_forever()

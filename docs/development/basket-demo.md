@@ -78,6 +78,28 @@ hotpotos/
 
 验证条件和结果见 [Web 与 Task Manager 联调记录](../experiments/task-manager-console-smoke.md)。
 
+### 文字陪聊
+
+控制台的「等锅聊两句」可以接着聊锅底和菜品，也可以实时回答当前任务做到哪一步。比如先选菜并确认，再点「现在到哪一步了？」或「下一轮吃什么？」。进度和结果来自 Task Manager 的当前状态。下单仍由选菜面板发起。
+
+默认 mock 启动命令也会启用文字陪聊，通用问题显示「演示回复」。要接本机 Ollama，启动 Ollama 服务后，从仓库根目录运行：
+
+```bash
+ollama pull qwen2.5:1.5b
+HOTPOTOS_CHAT_MODEL=qwen2.5:1.5b python3 -m hotpotos.console --mode mock
+```
+
+模型接口默认是 `http://127.0.0.1:11434/v1`。可以用 `HOTPOTOS_CHAT_BASE_URL` 改成已有的 OpenAI 兼容服务。需要认证时从服务端环境变量 `HOTPOTOS_CHAT_API_KEY` 读取密钥。模型调用失败时会显示「模型暂不可用 · 演示回复」，任务状态仍可通过原入口读取。聊天记录保存在当前页面。
+
+本轮也用 llama.cpp 跑通了 Qwen2.5 1.5B。将下载的 GGUF 放在仓库之外，在开发机启动模型服务，再给控制台传入对应的接口和模型名。 [Qwen 官方模型](https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF) · [llama.cpp 运行包](https://github.com/ggml-org/llama.cpp/releases/tag/b6900)
+
+```bash
+llama-server --host 127.0.0.1 --port 11435 --model /path/to/qwen2.5-1.5b-instruct-q4_k_m.gguf --alias hotpotos-qwen --ctx-size 4096 --parallel 1
+HOTPOTOS_CHAT_BASE_URL=http://127.0.0.1:11435/v1 HOTPOTOS_CHAT_MODEL=hotpotos-qwen python3 -m hotpotos.console --mode mock --port 8001
+```
+
+控制台跑在板端、模型跑在开发机时，可在 SSH 转发 Web 端口的同时，用 `-R 127.0.0.1:11435:127.0.0.1:11435` 让板端访问开发机模型端口。验证记录见 [文字陪聊演示验证](../experiments/chat-demo-smoke.md)。
+
 ### 命令行
 
 在仓库根目录用 Python 3.10 或更新版本运行单篮计时演示，无需设备或第三方 Python 包。
