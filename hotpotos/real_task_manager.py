@@ -21,7 +21,7 @@ from hotpotos.task_manager import TaskManager, default_state_db
 
 
 class PotSlotScheduler:
-    """维护多个测绘锅位的占用状态：下锅时优先选择离机械臂最远且未占用的锅位，取出后自动释放。"""
+    """维护多个测绘锅位的占用状态与优先级表：下锅按优先级表顺序选第一个空闲锅位，取出后自动释放。"""
 
     def __init__(self, targets_path: Path, state_path: Path) -> None:
         self.targets_path = targets_path
@@ -36,63 +36,87 @@ class PotSlotScheduler:
         except Exception:
             return {}
 
-    def _load_occupied(self) -> dict[str, int]:
+    def _load_state(self) -> dict:
         if not self.state_path.is_file():
-            return {}
+            return {"occupied": {}, "priority": [], "forced_slot_id": ""}
         try:
             raw = json.loads(self.state_path.read_text(encoding="utf-8"))
-            occ = raw.get("occupied", {}) if isinstance(raw, dict) else {}
-            return {str(k): int(v) for k, v in occ.items()}
+            if not isinstance(raw, dict):
+                return {"occupied": {}, "priority": [], "forced_slot_id": ""}
+            occ = raw.get("occupied", {})
+            prio = raw.get("priority", [])
+            return {
+                "occupied": {str(k): int(v) for k, v in occ.items()} if isinstance(occ, dict) else {},
+                "priority": [str(x) for x in prio] if isinstance(prio, list) else [],
+                "forced_slot_id": str(raw.get("forced_slot_id", "") or "").strip(),
+            }
         except Exception:
-            return {}
+            return {"occupied": {}, "priority": [], "forced_slot_id": ""}
 
-    def _save_occupied(self, occ: dict[str, int]) -> None:
+    def _save_state(self, state: dict) -> None:
         self.state_path.parent.mkdir(parents=True, exist_ok=True)
-        self.state_path.write_text(json.dumps({"occupied": occ}, ensure_ascii=False, indent=2), encoding="utf-8")
+        self.state_path.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
 
-    def select_farthest_free(self, pot_pose_base: Pose, pot_tag_id: int, fallback_rel: Pose) -> tuple[str | None, Pose]:
+    def _ordered_slots(self, targets: dict[str, dict], priority: list[str]) -> list[str]:
+        ordered = [s for s in priority if s in targets]
+        for s in targets.keys():
+            if s not in ordered:
+                ordered.append(s)
+        return ordered
+
+    def _build_release_pose(self, pot_pose_base: Pose, item: dict) -> Pose:
+        pos = list(item["position_m"])
+        z_off = float(item.get("z_offset_m", 0.0))
+        rel = Pose(
+            (float(pos[0]), float(pos[1]), float(pos[2])),
+            tuple(float(v) for v in item["orientation_xyzw"]),
+        )
+        release = compose_poses(pot_pose_base, rel)
+        if abs(z_off) > 1e-6:
+            # z_offset_m 沿世界竖直 +Z 叠加，避免被锅 tag 倾角带偏
+            x, y, z = release.position_m
+            release = Pose((x, y, z + z_off), release.orientation_xyzw)
+        return release
+
+    def select_next_free(self, pot_pose_base: Pose, pot_tag_id: int, fallback_rel: Pose) -> tuple[str | None, Pose]:
         targets = self._load_targets()
         if not targets:
             return None, compose_poses(pot_pose_base, fallback_rel)
-        occupied = self._load_occupied()
-        # 清理已被删除的锅位记录
-        occupied = {k: v for k, v in occupied.items() if k in targets}
-        candidates: list[tuple[float, str, Pose]] = []
-        for slot_id, item in targets.items():
+        state = self._load_state()
+        occupied = {k: v for k, v in state["occupied"].items() if k in targets}
+        forced = state.get("forced_slot_id", "")
+        if forced and forced in targets:
+            # 消费一次手动指定的锅位，确保导航与占用严格对应同一 ID
+            state["forced_slot_id"] = ""
+            state["occupied"] = occupied
+            self._save_state(state)
+            return forced, self._build_release_pose(pot_pose_base, targets[forced])
+
+        ordered = self._ordered_slots(targets, state["priority"])
+        for slot_id in ordered:
             if slot_id in occupied:
                 continue
+            item = targets[slot_id]
             if int(item.get("pot_tag_id", pot_tag_id)) != int(pot_tag_id):
                 continue
-            pos = list(item["position_m"])
-            pos[2] = float(pos[2]) + float(item.get("z_offset_m", 0.0))
-            rel = Pose(
-                (float(pos[0]), float(pos[1]), float(pos[2])),
-                tuple(float(v) for v in item["orientation_xyzw"]),
-            )
-            release = compose_poses(pot_pose_base, rel)
-            dist = math.hypot(release.position_m[0], release.position_m[1])
-            candidates.append((dist, slot_id, release))
-        if not candidates:
-            raise PlannerError("NO_FREE_POT_SLOT", "所有测绘锅位均已被占用，请先取出菜品或重置锅位")
-        # 优先选择离底座最远且未占用的锅位（先放后排，避免后续放菜撞到前排滤网）
-        candidates.sort(key=lambda it: it[0], reverse=True)
-        _, best_id, best_pose = candidates[0]
-        return best_id, best_pose
+            return slot_id, self._build_release_pose(pot_pose_base, item)
+        raise PlannerError("NO_FREE_POT_SLOT", "优先级表中所有测绘锅位均已被占用，请先取出菜品或清空占用")
 
     def mark_occupied(self, slot_id: str | None, food_tag_id: int) -> None:
         if not slot_id:
             return
-        occ = self._load_occupied()
-        occ[str(slot_id)] = int(food_tag_id)
-        self._save_occupied(occ)
+        state = self._load_state()
+        state["occupied"][str(slot_id)] = int(food_tag_id)
+        self._save_state(state)
 
     def mark_free_by_food(self, food_tag_id: int) -> list[str]:
-        occ = self._load_occupied()
+        state = self._load_state()
+        occ = state["occupied"]
         freed = [k for k, v in occ.items() if int(v) == int(food_tag_id)]
         if freed:
             for k in freed:
                 del occ[k]
-            self._save_occupied(occ)
+            self._save_state(state)
         return freed
 
 
@@ -198,12 +222,11 @@ def main() -> int:
                 return planner.run_retrieve(food_tag_id, on_progress, on_retrieved=_on_retrieved)
 
             def _select_release(pot_pose: Pose) -> tuple[str | None, Pose]:
-                slot_id, rel_pose = slot_scheduler.select_farthest_free(
+                slot_id, rel_pose = slot_scheduler.select_next_free(
                     pot_pose, fresh_cfg.pot_tag_id, fresh_cfg.tag_to_release
                 )
                 if slot_id:
-                    dist_mm = math.hypot(rel_pose.position_m[0], rel_pose.position_m[1]) * 1000.0
-                    node.get_logger().info(f"锅位调度选中最远空闲锅位「{slot_id}」（水平距底座 {dist_mm:.1f}mm）")
+                    node.get_logger().info(f"锅位优先级调度选中空闲锅位「{slot_id}」")
                 return slot_id, rel_pose
 
             def _on_placed(slot_id: str | None, tag_id: int) -> None:
