@@ -198,7 +198,11 @@ class TaskManager:
 
         needs_recovery = False
         try:
-            result = self._run_planner(request["food_tag_id"], report)
+            action = request.get("action", "place")
+            if action == "retrieve":
+                result = self._run_planner(request["food_tag_id"], report, action="retrieve")
+            else:
+                result = self._run_planner(request["food_tag_id"], report)
             if result.get("status") not in {"succeeded", "failed"}:
                 raise ValueError("expected a terminal planner result")
         except InterruptedError:

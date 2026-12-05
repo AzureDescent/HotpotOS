@@ -15,11 +15,19 @@ def parse_task_id(task_id):
     return task_id
 
 
+VALID_ACTIONS = {"place", "retrieve"}
+
+
 def parse_request(payload):
-    if not isinstance(payload, dict) or payload.keys() != {"task_id", "food_tag_id"}:
+    if not isinstance(payload, dict):
+        raise ValueError("expected task_id and food_tag_id")
+    keys = set(payload.keys())
+    if not ({"task_id", "food_tag_id"} <= keys <= {"task_id", "food_tag_id", "action"}):
         raise ValueError("expected task_id and food_tag_id")
     parse_task_id(payload["task_id"])
     food_tag_id = payload["food_tag_id"]
     if type(food_tag_id) is not int or food_tag_id < 0:
         raise ValueError("expected a nonnegative AprilTag ID")
+    if "action" in payload and payload["action"] not in VALID_ACTIONS:
+        raise ValueError("action must be 'place' or 'retrieve'")
     return payload

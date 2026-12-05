@@ -42,6 +42,8 @@ class PlannerConfig:
     speed_ratio: float = 0.3
     motion_timeout_sec: float = 15.0
     detect_timeout_sec: float = 5.0
+    serve_pose_joints_rad: Joints | None = None
+    retrieve_lift_m: float = 0.09
 
     def __post_init__(self):
         if type(self.pot_tag_id) is not int or self.pot_tag_id < 0:
@@ -49,7 +51,10 @@ class PlannerConfig:
         for joints in (self.pot_view_joints_rad, self.food_view_joints_rad):
             if len(joints) != 6 or not all(map(math.isfinite, joints)):
                 raise ValueError("each observation pose requires six joint angles in radians")
-        durations_and_clearance = (self.motion_timeout_sec, self.detect_timeout_sec, self.clearance_m)
+        if self.serve_pose_joints_rad is not None:
+            if len(self.serve_pose_joints_rad) != 6 or not all(map(math.isfinite, self.serve_pose_joints_rad)):
+                raise ValueError("serve_pose_joints_rad requires six joint angles in radians")
+        durations_and_clearance = (self.motion_timeout_sec, self.detect_timeout_sec, self.clearance_m, self.retrieve_lift_m)
         if not all(math.isfinite(value) and value > 0 for value in durations_and_clearance):
             raise ValueError("timeouts and clearance must be positive and finite")
         if not 0 < self.speed_ratio <= 0.5:
@@ -128,12 +133,18 @@ class GlobalPlanner:
         self.clock_sec = clock_sec
 
     def run(
-        self, food_tag_id: int, on_progress: Callable[[dict[str, str]], None]
+        self,
+        food_tag_id: int,
+        on_progress: Callable[[dict[str, str]], None],
+        *,
+        select_release: Callable[[Pose], tuple[str | None, Pose]] | None = None,
+        on_placed: Callable[[str | None, int], None] | None = None,
     ) -> dict[str, str]:
         """Execute one admitted task and return its terminal feedback fields."""
         cfg = self.config
         move = {"speed_ratio": cfg.speed_ratio, "timeout_sec": cfg.motion_timeout_sec}
         progress = {"fsm": "global_planner", "stage": "IDLE"}
+        chosen_slot: str | None = None
 
         def enter(stage, sub_stage=None):
             nonlocal progress
@@ -148,6 +159,11 @@ class GlobalPlanner:
 
             enter("DETECT", "look_at_pot")
             pot = self._observe(cfg.pot_tag_id, cfg.pot_view_joints_rad, "锅", move)
+            if select_release is not None:
+                chosen_slot, release = select_release(pot)
+            else:
+                release = compose_poses(pot, cfg.tag_to_release)
+
             enter("DETECT", "look_at_food")
             food = self._observe(food_tag_id, cfg.food_view_joints_rad, "食材", move)
             enter("DETECT", "return_from_detection")
@@ -155,7 +171,6 @@ class GlobalPlanner:
 
             enter("MOVE_TO_FOOD")
             grasp = compose_poses(food, cfg.tag_to_grasp)
-            release = compose_poses(pot, cfg.tag_to_release)
             height = max(grasp.position_m[2], release.position_m[2]) + cfg.clearance_m
             above_food = _at_height(grasp, height)
             above_pot = _at_height(release, height)
@@ -169,9 +184,81 @@ class GlobalPlanner:
 
             enter("RELEASE")
             self.control.gripper(closed=False, timeout_sec=cfg.motion_timeout_sec)
+            if on_placed is not None:
+                on_placed(chosen_slot, food_tag_id)
 
             enter("RETURN", "retreat")
             self.control.execute_waypoints((above_pot,), frame="base", **move)
+            enter("RETURN", "go_home")
+            self.control.go_home(**move)
+        except PlannerError as error:
+            code, message = error.code, str(error)
+        except TimeoutError as error:
+            code, message = "TIMEOUT", str(error) or "等待 Detector 或 Control 反馈超时"
+        except (RuntimeError, ValueError) as error:
+            code, message = "OPERATION_FAILED", str(error) or "执行阶段失败"
+        else:
+            out = {"status": "succeeded", **progress}
+            if chosen_slot:
+                out["pot_slot_id"] = chosen_slot
+            return out
+        return {
+            "status": "failed", **progress, "fsm_state": "ERROR",
+            "error_code": code, "message": message,
+        }
+
+    def run_retrieve(
+        self,
+        food_tag_id: int,
+        on_progress: Callable[[dict[str, str]], None],
+        *,
+        on_retrieved: Callable[[int], None] | None = None,
+    ) -> dict[str, str]:
+        """取出任务：到固定看锅位识别对应食材 tag -> 开夹爪 -> 移到上方 -> 夹起 -> 抬高 90mm -> 到固定出菜位 -> 松开 -> 回 home。"""
+        cfg = self.config
+        move = {"speed_ratio": cfg.speed_ratio, "timeout_sec": cfg.motion_timeout_sec}
+        progress = {"fsm": "retrieve_planner", "stage": "IDLE"}
+
+        def enter(stage, sub_stage=None):
+            nonlocal progress
+            progress = {"fsm": "retrieve_planner", "stage": stage}
+            if sub_stage is not None:
+                progress["sub_stage"] = sub_stage
+            on_progress({"status": "running", **progress})
+
+        try:
+            if type(food_tag_id) is not int or food_tag_id < 0 or food_tag_id == cfg.pot_tag_id:
+                raise PlannerError("INVALID_TAG", "食材标签无效或与锅标签相同")
+
+            enter("DETECT", "look_at_pot")
+            food = self._observe(food_tag_id, cfg.pot_view_joints_rad, f"锅内食材 {food_tag_id}", move)
+
+            enter("OPEN_GRIPPER")
+            self.control.gripper(closed=False, timeout_sec=cfg.motion_timeout_sec)
+
+            enter("MOVE_TO_POT_FOOD")
+            grasp = compose_poses(food, cfg.tag_to_grasp)
+            lift_h = grasp.position_m[2] + cfg.retrieve_lift_m
+            above_food = _at_height(grasp, lift_h)
+            self.control.execute_waypoints((above_food, grasp), frame="base", **move)
+
+            enter("GRAB")
+            self.control.gripper(closed=True, timeout_sec=cfg.motion_timeout_sec)
+
+            enter("LIFT_FROM_POT")
+            self.control.execute_waypoints((above_food,), frame="base", **move)
+
+            enter("MOVE_TO_SERVE")
+            if cfg.serve_pose_joints_rad is not None:
+                self.control.move_joints(cfg.serve_pose_joints_rad, **move)
+            else:
+                self.control.go_home(**move)
+
+            enter("RELEASE")
+            self.control.gripper(closed=False, timeout_sec=cfg.motion_timeout_sec)
+            if on_retrieved is not None:
+                on_retrieved(food_tag_id)
+
             enter("RETURN", "go_home")
             self.control.go_home(**move)
         except PlannerError as error:

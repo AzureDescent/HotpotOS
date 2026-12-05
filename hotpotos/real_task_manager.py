@@ -9,17 +9,97 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import json
+import math
 import sqlite3
 from pathlib import Path
 
 import yaml
 
-from hotpotos.global_planner import GlobalPlanner, PlannerConfig, Pose
+from hotpotos.global_planner import GlobalPlanner, PlannerConfig, PlannerError, Pose, compose_poses
 from hotpotos.task_manager import TaskManager, default_state_db
+
+
+class PotSlotScheduler:
+    """维护多个测绘锅位的占用状态：下锅时优先选择离机械臂最远且未占用的锅位，取出后自动释放。"""
+
+    def __init__(self, targets_path: Path, state_path: Path) -> None:
+        self.targets_path = targets_path
+        self.state_path = state_path
+
+    def _load_targets(self) -> dict[str, dict]:
+        if not self.targets_path.is_file():
+            return {}
+        try:
+            raw = json.loads(self.targets_path.read_text(encoding="utf-8"))
+            return raw if isinstance(raw, dict) else {}
+        except Exception:
+            return {}
+
+    def _load_occupied(self) -> dict[str, int]:
+        if not self.state_path.is_file():
+            return {}
+        try:
+            raw = json.loads(self.state_path.read_text(encoding="utf-8"))
+            occ = raw.get("occupied", {}) if isinstance(raw, dict) else {}
+            return {str(k): int(v) for k, v in occ.items()}
+        except Exception:
+            return {}
+
+    def _save_occupied(self, occ: dict[str, int]) -> None:
+        self.state_path.parent.mkdir(parents=True, exist_ok=True)
+        self.state_path.write_text(json.dumps({"occupied": occ}, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    def select_farthest_free(self, pot_pose_base: Pose, pot_tag_id: int, fallback_rel: Pose) -> tuple[str | None, Pose]:
+        targets = self._load_targets()
+        if not targets:
+            return None, compose_poses(pot_pose_base, fallback_rel)
+        occupied = self._load_occupied()
+        # 清理已被删除的锅位记录
+        occupied = {k: v for k, v in occupied.items() if k in targets}
+        candidates: list[tuple[float, str, Pose]] = []
+        for slot_id, item in targets.items():
+            if slot_id in occupied:
+                continue
+            if int(item.get("pot_tag_id", pot_tag_id)) != int(pot_tag_id):
+                continue
+            pos = list(item["position_m"])
+            pos[2] = float(pos[2]) + float(item.get("z_offset_m", 0.0))
+            rel = Pose(
+                (float(pos[0]), float(pos[1]), float(pos[2])),
+                tuple(float(v) for v in item["orientation_xyzw"]),
+            )
+            release = compose_poses(pot_pose_base, rel)
+            dist = math.hypot(release.position_m[0], release.position_m[1])
+            candidates.append((dist, slot_id, release))
+        if not candidates:
+            raise PlannerError("NO_FREE_POT_SLOT", "所有测绘锅位均已被占用，请先取出菜品或重置锅位")
+        # 优先选择离底座最远且未占用的锅位（先放后排，避免后续放菜撞到前排滤网）
+        candidates.sort(key=lambda it: it[0], reverse=True)
+        _, best_id, best_pose = candidates[0]
+        return best_id, best_pose
+
+    def mark_occupied(self, slot_id: str | None, food_tag_id: int) -> None:
+        if not slot_id:
+            return
+        occ = self._load_occupied()
+        occ[str(slot_id)] = int(food_tag_id)
+        self._save_occupied(occ)
+
+    def mark_free_by_food(self, food_tag_id: int) -> list[str]:
+        occ = self._load_occupied()
+        freed = [k for k, v in occ.items() if int(v) == int(food_tag_id)]
+        if freed:
+            for k in freed:
+                del occ[k]
+            self._save_occupied(occ)
+        return freed
 
 
 def _load_config(path: Path) -> tuple[PlannerConfig, dict, list[int]]:
     raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+    serve_raw = raw.get("serve_pose_joints_rad")
+    serve_joints = tuple(float(v) for v in serve_raw) if isinstance(serve_raw, list) and len(serve_raw) == 6 else None
     cfg = PlannerConfig(
         pot_tag_id=int(raw["pot_tag_id"]),
         pot_view_joints_rad=tuple(float(v) for v in raw["pot_view_joints_rad"]),
@@ -36,6 +116,8 @@ def _load_config(path: Path) -> tuple[PlannerConfig, dict, list[int]]:
         speed_ratio=float(raw.get("speed_ratio", 0.3)),
         motion_timeout_sec=float(raw.get("motion_timeout_sec", 20.0)),
         detect_timeout_sec=float(raw.get("detect_timeout_sec", 5.0)),
+        serve_pose_joints_rad=serve_joints,
+        retrieve_lift_m=float(raw.get("retrieve_lift_m", 0.09)),
     )
     adapter_opts = {
         "gripper_open_m": float(raw.get("gripper_open_m", 0.075)),
@@ -53,6 +135,12 @@ def main() -> int:
     parser.add_argument("--food-tag-id", type=int, action="append", help="可重复传入已确认的食材标签")
     parser.add_argument("--state-db", type=Path, default=default_state_db(), help="SQLite 任务记录")
     parser.add_argument("--ack-recovery", action="store_true", help="现场确认恢复后重新接单")
+    parser.add_argument(
+        "--pot-targets",
+        type=Path,
+        default=Path.home() / "Workspace" / "HotPotter" / "config" / "pot_targets.json",
+        help="测绘锅位 JSON 文件（多锅位调度）",
+    )
     args = parser.parse_args()
 
     try:
@@ -75,6 +163,7 @@ def main() -> int:
         detector = RosDetectorAdapter(node)
         control = RosControlAdapter(node, **adapter_opts)
         cli_tags = args.food_tag_id
+        slot_scheduler = PotSlotScheduler(args.pot_targets, args.pot_targets.parent / "pot_slots_state.json")
 
         def reload_config():
             fresh_cfg, fresh_opts, fresh_tags = _load_config(args.config)
@@ -85,13 +174,12 @@ def main() -> int:
             eff_tags = cli_tags if cli_tags is not None else fresh_tags
             return fresh_cfg, eff_tags
 
-        def run_hot_reload(food_tag_id, on_progress):
+        def run_hot_reload(food_tag_id, on_progress, action="place"):
             try:
                 fresh_cfg, _ = reload_config()
                 node.get_logger().info(
-                    f"已热重载配置 {args.config} | pot_tag={fresh_cfg.pot_tag_id} "
-                    f"clearance={fresh_cfg.clearance_m}m speed={fresh_cfg.speed_ratio} "
-                    f"release={fresh_cfg.tag_to_release.position_m}"
+                    f"已热重载配置 {args.config} | action={action} pot_tag={fresh_cfg.pot_tag_id} "
+                    f"clearance={fresh_cfg.clearance_m}m speed={fresh_cfg.speed_ratio}"
                 )
             except Exception as exc:
                 node.get_logger().warning(f"热重载配置失败，回退旧配置：{exc}")
@@ -102,7 +190,33 @@ def main() -> int:
                 control,
                 clock_sec=lambda: node.get_clock().now().nanoseconds * 1e-9,
             )
-            return planner.run(food_tag_id, on_progress)
+            if action == "retrieve":
+                def _on_retrieved(tag_id: int) -> None:
+                    freed = slot_scheduler.mark_free_by_food(tag_id)
+                    if freed:
+                        node.get_logger().info(f"取出 tag {tag_id} 完成，已释放锅位：{freed}")
+                return planner.run_retrieve(food_tag_id, on_progress, on_retrieved=_on_retrieved)
+
+            def _select_release(pot_pose: Pose) -> tuple[str | None, Pose]:
+                slot_id, rel_pose = slot_scheduler.select_farthest_free(
+                    pot_pose, fresh_cfg.pot_tag_id, fresh_cfg.tag_to_release
+                )
+                if slot_id:
+                    dist_mm = math.hypot(rel_pose.position_m[0], rel_pose.position_m[1]) * 1000.0
+                    node.get_logger().info(f"锅位调度选中最远空闲锅位「{slot_id}」（水平距底座 {dist_mm:.1f}mm）")
+                return slot_id, rel_pose
+
+            def _on_placed(slot_id: str | None, tag_id: int) -> None:
+                if slot_id:
+                    slot_scheduler.mark_occupied(slot_id, tag_id)
+                    node.get_logger().info(f"锅位「{slot_id}」已标记被 tag {tag_id} 占用")
+
+            return planner.run(
+                food_tag_id,
+                on_progress,
+                select_release=_select_release,
+                on_placed=_on_placed,
+            )
 
         manager = TaskManager(
             tags, run_hot_reload, emit, state_db=args.state_db, ack_recovery=args.ack_recovery

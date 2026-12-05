@@ -16,6 +16,7 @@ const draft = [];
 const stageLabels = {
   DETECT: "检测", MOVE_TO_FOOD: "移向食材", GRAB: "夹取",
   MOVE_TO_POT: "移向锅位", RELEASE: "释放", RETURN: "回位",
+  OPEN_GRIPPER: "张开夹爪", MOVE_TO_POT_FOOD: "移向锅内滤网", LIFT_FROM_POT: "抬离锅口", MOVE_TO_SERVE: "移向出菜位",
 };
 const subStageLabels = {
   look_at_pot: "观察锅位", look_at_food: "观察食材", return_from_detection: "结束观测并回位",
@@ -133,6 +134,29 @@ function renderPlan() {
       const inactive = ["failed", "rejected", "skipped"].includes(item.status);
       const time = inactive ? "—" : formatTime(item.remaining_seconds ?? item.cook_seconds);
       side.append(element("strong", "plan-time", time), element("span", "hint", label));
+      if (item.status === "timing" || item.status === "ready") {
+        const retBtn = element("button", "secondary", "取出");
+        retBtn.type = "button";
+        retBtn.style.marginTop = "4px";
+        retBtn.addEventListener("click", async () => {
+          retBtn.disabled = true;
+          try {
+            const resp = await fetch("/api/retrieve", {
+              method: "POST",
+              headers: {"Content-Type": "application/json"},
+              body: JSON.stringify({task_id: makeId(), food_tag_id: item.food_tag_id}),
+              signal: AbortSignal.timeout(5000),
+            });
+            const data = await resp.json().catch(() => ({}));
+            show(byId("plan-notice"), data.message || `已下发取出 ${foodName(item.food_tag_id)} 任务`);
+          } catch {
+            show(byId("plan-notice"), `下发取出 ${foodName(item.food_tag_id)} 失败`);
+          } finally {
+            retBtn.disabled = false;
+          }
+        });
+        side.append(retBtn);
+      }
       if (item.status === "timing") {
         const meter = element("progress", "plan-meter");
         meter.max = item.cook_seconds;

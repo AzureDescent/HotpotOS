@@ -5,6 +5,7 @@ import json
 import logging
 import math
 import time
+import uuid
 from contextlib import ExitStack
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -244,6 +245,9 @@ class ConsoleHandler(BaseHTTPRequestHandler):
         if self.path in {"/api/plan", "/api/plan/cancel"}:
             self.handle_plan()
             return
+        if self.path == "/api/retrieve":
+            self.handle_retrieve()
+            return
         if self.path != "/api/start":
             self.send_error(HTTPStatus.NOT_FOUND)
             return
@@ -253,6 +257,25 @@ class ConsoleHandler(BaseHTTPRequestHandler):
                 raise ValueError
         except (ValueError, RecursionError):
             self.send_json(HTTPStatus.BAD_REQUEST, {"message": "任务 ID 或食材标签无效"})
+            return
+        status, result = self.server.tasks.start(request, self.server.task_client)
+        self.send_json(status, result)
+
+    def handle_retrieve(self):
+        try:
+            body = self.read_json(256)
+            if not isinstance(body, dict) or "food_tag_id" not in body:
+                raise ValueError
+            req = {
+                "task_id": body.get("task_id") or str(uuid.uuid4()),
+                "food_tag_id": body["food_tag_id"],
+                "action": "retrieve",
+            }
+            request = parse_request(req)
+            if request["food_tag_id"] not in self.server.menu:
+                raise ValueError
+        except (ValueError, RecursionError):
+            self.send_json(HTTPStatus.BAD_REQUEST, {"message": "取出任务 ID 或食材标签无效"})
             return
         status, result = self.server.tasks.start(request, self.server.task_client)
         self.send_json(status, result)
@@ -294,6 +317,7 @@ class ConsoleHandler(BaseHTTPRequestHandler):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8000)
     parser.add_argument("--mode", choices=("mock", "ros-mock", "ros"), default="mock")
     parser.add_argument("--food-tag-id", type=int)
@@ -335,7 +359,7 @@ def main():
                 parser.exit(1, f"ROS 2 unavailable; source the Humble environment first: {error}\n")
             client = stack.enter_context(open_task_client(tasks.receive_feedback))
 
-        server = stack.enter_context(ThreadingHTTPServer(("127.0.0.1", args.port), ConsoleHandler))
+        server = stack.enter_context(ThreadingHTTPServer((args.host, args.port), ConsoleHandler))
         server.tasks = tasks
         server.task_client = client
         server.mode = args.mode
@@ -346,7 +370,7 @@ def main():
         queue_worker.start()
         stack.callback(queue_worker.join)
         stack.callback(stop_queue.set)
-        print(f"HotpotOS ({args.mode}) http://127.0.0.1:{server.server_port}", flush=True)
+        print(f"HotpotOS ({args.mode}) http://{args.host}:{server.server_port}", flush=True)
         try:
             server.serve_forever()
         except KeyboardInterrupt:
