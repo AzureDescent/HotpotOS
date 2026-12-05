@@ -27,7 +27,7 @@ from rclpy.node import Node
 from std_srvs.srv import Trigger
 
 from hotpotos.global_planner import Detection, Joints, Pose
-from hotpotter_msgs.action import ExecuteWaypoints, GoHome, MoveJoints
+from hotpotter_msgs.action import ExecuteWaypoints, GoHome, Gripper, MoveJoints
 from hotpotter_msgs.srv import Detect, GripperCmd, Transform
 
 
@@ -141,6 +141,7 @@ class RosControlAdapter:
         self._move_joints_ac = ActionClient(node, MoveJoints, "/control/move_joints", callback_group=group)
         self._go_home_ac = ActionClient(node, GoHome, "/control/go_home", callback_group=group)
         self._waypoints_ac = ActionClient(node, ExecuteWaypoints, "/control/execute_waypoints", callback_group=group)
+        self._gripper_ac = ActionClient(node, Gripper, "/control/gripper_action", callback_group=group)
 
     def _run_action(self, ac: ActionClient, goal: Any, *, timeout_sec: float, label: str) -> Any:
         if not ac.wait_for_server(timeout_sec=min(timeout_sec, 2.0)):
@@ -200,11 +201,18 @@ class RosControlAdapter:
         self._run_action(self._waypoints_ac, goal, timeout_sec=timeout_sec, label="/control/execute_waypoints")
 
     def gripper(self, *, closed: bool, timeout_sec: float) -> None:
+        width_m = self._gripper_closed_m if closed else self._gripper_open_m
+        if self._gripper_ac.wait_for_server(timeout_sec=min(timeout_sec, 1.0)):
+            goal = Gripper.Goal()
+            goal.width_m = width_m
+            goal.effort = self._gripper_effort
+            self._run_action(self._gripper_ac, goal, timeout_sec=timeout_sec, label="/control/gripper_action")
+            return
         if not self._gripper_cli.wait_for_service(timeout_sec=min(timeout_sec, 2.0)):
-            raise RuntimeError("/control/gripper 服务未就绪")
+            raise RuntimeError("/control/gripper_action 与 /control/gripper 均未就绪")
 
         req = GripperCmd.Request()
-        req.width_m = self._gripper_closed_m if closed else self._gripper_open_m
+        req.width_m = width_m
         req.effort = self._gripper_effort
         res = _wait_future(self._gripper_cli.call_async(req), timeout_sec, "/control/gripper")
         if not res.success:
