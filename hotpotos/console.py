@@ -12,7 +12,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Event, Lock, Thread
 
-from hotpotos.chat import ChatAssistant, describe_task, parse_chat
+from hotpotos.chat import ChatAssistant, describe_task, parse_chat, parse_persona, parse_proactive
 from hotpotos.menu import DEMO_MENU, SINGLE_FOOD_DEMO, parse_menu, parse_plan
 from hotpotos.mock_task_manager import MockTaskManager
 from hotpotos.task_protocol import (
@@ -242,6 +242,9 @@ class ConsoleHandler(BaseHTTPRequestHandler):
         if self.path == "/api/chat":
             self.chat()
             return
+        if self.path == "/api/chat/proactive":
+            self.proactive_chat()
+            return
         if self.path in {"/api/plan", "/api/plan/cancel"}:
             self.handle_plan()
             return
@@ -301,18 +304,39 @@ class ConsoleHandler(BaseHTTPRequestHandler):
             raise ValueError("invalid JSON request size or content type")
         return json.loads(self.rfile.read(size))
 
-    def chat(self):
-        try:
-            messages = parse_chat(self.read_json(65536))
-        except (ValueError, RecursionError):
-            self.send_json(HTTPStatus.BAD_REQUEST, {"message": "请输入 1–300 个字符"})
-            return
+    def _task_summary(self):
         task = self.server.tasks.status()
-        task_summary = describe_task(
+        return describe_task(
             task, self.server.menu.get(task.get("food_tag_id")),
             self.server.task_client.ready(), self.server.mode,
         )
-        self.send_json(HTTPStatus.OK, self.server.chat.reply(messages, task_summary))
+
+    def _menu_names(self):
+        return tuple(item["name"] for item in self.server.menu.values())
+
+    def chat(self):
+        try:
+            payload = self.read_json(65536)
+            messages = parse_chat(payload)
+            persona = parse_persona(payload)
+        except (ValueError, RecursionError):
+            self.send_json(HTTPStatus.BAD_REQUEST, {"message": "请输入 1–300 个字符"})
+            return
+        self.send_json(
+            HTTPStatus.OK,
+            self.server.chat.reply(messages, self._task_summary(), persona=persona, menu_names=self._menu_names()),
+        )
+
+    def proactive_chat(self):
+        try:
+            event = parse_proactive(self.read_json(8192))
+        except (ValueError, RecursionError):
+            self.send_json(HTTPStatus.BAD_REQUEST, {"message": "主动陪聊参数无效"})
+            return
+        self.send_json(
+            HTTPStatus.OK,
+            self.server.chat.proactive_reply(event, self._task_summary(), menu_names=self._menu_names()),
+        )
 
 
 def main():

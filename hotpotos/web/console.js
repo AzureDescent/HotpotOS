@@ -229,6 +229,17 @@ function renderDraft() {
   planDraft.hidden = !draft.length;
   renderPlan();
   updateControls();
+  emitState();
+}
+
+function emitState() {
+  window.dispatchEvent(new CustomEvent("hotpotos:state", {
+    detail: {
+      state,
+      ingredients: Array.from(ingredients.values()),
+      draft: draft.map(item => ({...item, name: foodName(item.food_tag_id)})),
+    },
+  }));
 }
 
 async function loadMenu() {
@@ -275,6 +286,7 @@ function applyView(result) {
   renderTask();
   renderPlan();
   updateControls();
+  emitState();
 }
 
 async function poll() {

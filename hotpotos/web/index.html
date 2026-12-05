@@ -94,15 +94,24 @@
 
     <section id="chat" class="panel chat" aria-labelledby="chat-title">
       <div class="chat-heading">
-        <h2 id="chat-title">等锅聊两句</h2>
-        <span id="chat-mode" class="mode" hidden></span>
+        <div class="chat-title-group">
+          <h2 id="chat-title">等锅聊两句</h2>
+          <span id="chat-mode" class="mode" hidden></span>
+        </div>
+        <div class="persona-switch" role="radiogroup" aria-label="陪聊交互模式">
+          <button type="button" class="persona-btn" data-persona="quiet" role="radio" aria-checked="true">普通模式</button>
+          <button type="button" class="persona-btn" data-persona="talkative" role="radio" aria-checked="false">话痨模式</button>
+        </div>
       </div>
+      <p id="chat-persona-hint" class="hint chat-persona-hint">普通模式：你问我答，安静不主动插话。</p>
       <div id="chat-log" class="chat-log" role="log" aria-label="对话记录" aria-live="polite">
         <p class="chat-line assistant">等菜的时候，我陪你聊两句。</p>
       </div>
       <div class="chat-prompts" aria-label="常用问题">
         <button type="button">现在到哪一步了？</button>
         <button type="button">下一轮吃什么？</button>
+        <button type="button">肥牛卷怎么吃？</button>
+        <button type="button" id="chat-nudge" class="nudge-btn" hidden>再唠一句</button>
       </div>
       <form id="chat-form" class="chat-form">
         <input id="chat-input" type="text" aria-label="陪聊消息" placeholder="聊点什么？" maxlength="300" required>
