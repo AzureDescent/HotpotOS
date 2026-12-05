@@ -109,7 +109,7 @@ select:focus-visible, button:focus-visible { outline: 3px solid #b44831; outline
   color: #fff8f1;
 }
 
-.monitor h2, #current-ingredient, .timer span { color: #d5c5ba; }
+.monitor h2, #current-ingredient, #task-id { color: #d5c5ba; }
 
 #status {
   min-height: 1.5em;
@@ -117,7 +117,8 @@ select:focus-visible, button:focus-visible { outline: 3px solid #b44831; outline
   font-weight: 700;
 }
 
-#status[data-stage="completed"] { color: #bce5b1; }
+#status[data-status="succeeded"] { color: #bce5b1; }
+#status[data-status="failed"], #status[data-status="rejected"], #connection { color: #ffb8a2; }
 
 #progress {
   width: 100%;
@@ -125,21 +126,9 @@ select:focus-visible, button:focus-visible { outline: 3px solid #b44831; outline
   accent-color: #ffb8a2;
 }
 
-.timer {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 1rem;
-  border-top: 1px solid #584943;
-  padding-top: .8rem;
-}
-
-#countdown {
-  color: #ffb8a2;
-  font-size: clamp(2rem, 6vw, 3rem);
-  font-weight: 700;
-  line-height: 1.15;
-  font-variant-numeric: tabular-nums;
+#task-id {
+  font-size: .85rem;
+  overflow-wrap: anywhere;
 }
 
 @media (max-width: 38rem) {

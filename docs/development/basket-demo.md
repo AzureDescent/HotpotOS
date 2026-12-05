@@ -2,19 +2,85 @@
 
 ## 调度入口
 
-在仓库根目录用 Python 3.10 或更新版本运行，无需设备或第三方 Python 包。
+### 浏览器控制台与 Task Manager
 
-### 浏览器控制台
+在仓库根目录用 Python 3.10 或更新版本运行本地 mock，无需 ROS 2 或硬件。
 
 ```bash
-python3 -m hotpotos.console
+python3 -m hotpotos.console --mode mock
+python3 -m hotpotos.console --mode mock --mock-fail detect --port 8001
 ```
 
-打开终端显示的 `http://127.0.0.1:8000`。选择食材并点击「开始涮煮」，页面会显示当前食材以及下锅、涮煮、捞出和完成状态。倒计时和进度条从模拟放篮成功后开始，任务运行期间控件锁定。可用 `--port 8001` 更换端口。Ctrl+C 停止服务。
+分别打开终端显示的地址。选择食材并确认后，成功场景依次显示受理、检测、取食材、放入锅位和回位，最后显示「任务成功」。失败场景在检测阶段显示「任务失败」和原因。浏览器刷新会从同一个 Web 后端恢复任务和结果。Ctrl+C 停止服务。
 
-控制台只监听本机，启动入口固定使用模拟执行器。两个食材的秒数用于演示。前端通过 `GET /api/ingredients` 获取菜单、`GET /api/status` 读取状态、`POST /api/start` 提交 `{"ingredient_id":"demo_a"}`。后续可用相机识别结果填入食材选择，由操作者点击开始。执行器接口仍由调度层定义。
+#### RDK X5 验证 ROS 2 接线
+
+需要 ROS 2 Humble、`rclpy` 和 `std_msgs`。在两个终端分别运行下面两组命令。示例用 ROS 域 41 隔离 mock，用标签 ID 7 作为模拟数据。
+
+```bash
+source /opt/ros/humble/setup.bash
+ROS_DOMAIN_ID=41 python3 -m hotpotos.mock_task_manager
+```
+
+```bash
+source /opt/ros/humble/setup.bash
+ROS_DOMAIN_ID=41 python3 -m hotpotos.console --mode ros-mock
+```
+
+页面应显示「ROS 2 模拟模式」，两端发现彼此后可以接单。给 mock 加 `--fail detect` 可演示检测失败。停掉 mock 后，页面应显示等待 Task Manager 连接。控制台绑定 `127.0.0.1`。从笔记本访问板端页面时，可以用 `ssh -L 8000:127.0.0.1:8000 <板端用户>@<板端地址>`，然后访问本机的 `http://127.0.0.1:8000`。
+
+可在加载 Humble 环境的第三个终端观察回执和进度。
+
+```bash
+ROS_DOMAIN_ID=41 ros2 topic echo /hotpotos/task/feedback
+```
+
+联调真实 Task Manager 时，在与它相同的 ROS 域启动 Web 控制台，按现场实际值传入第一张菜品标签 ID 和菜名。以下命令会提示输入已识别的数字 ID。
+
+```bash
+source /opt/ros/humble/setup.bash
+printf '第一张菜品的 AprilTag ID：'
+read -r FOOD_TAG_ID
+python3 -m hotpotos.console --mode ros --food-tag-id "$FOOD_TAG_ID" --food-name 肥牛卷
+```
+
+实机先用冷锅和空篮，按现场验证过的停机方式操作。同一 ROS 域只启动一个 Task Manager。任务成功以 v0.4 的 `RETURN` 完成为准。
+
+#### 接口和文件层次
+
+浏览器通过 `GET /api/ingredients` 获取菜单，`POST /api/start` 提交 `task_id` 和 `food_tag_id`，并轮询 `GET /api/status`。HTTP 的 `202` 表示 Web 后端已收到提交，Task Manager 的 `accepted` 反馈表示已受理。Web 后端保存当前状态供页面刷新读取。
+
+| ROS 2 Topic | 发布方 → 订阅方 | JSON 内容 |
+|---|---|---|
+| `/hotpotos/task/submit` | Web 后端 → Task Manager | `task_id` 为小写带连字符的 UUID，`food_tag_id` 为非负整数 |
+| `/hotpotos/task/feedback` | Task Manager → Web 后端 | 每条包含 `task_id`、`status`，进度附 `fsm`、`stage`、可选 `sub_stage`，失败或拒绝附 `error_code`、`message` |
+
+两条话题都是 `std_msgs/msg/String`，JSON 放在 `data`。QoS 使用 Reliable、Volatile、Keep Last 10。状态依次为 `accepted`、`running`、`succeeded` 或 `failed`，接单拒绝发 `rejected`。阶段使用 v0.4 的名称，例如 `global_planner / DETECT / look_at_food`。
+
+```jsonl
+{"task_id":"3c742085-cecb-4218-8469-50fec8ba2a83","food_tag_id":7}
+{"task_id":"3c742085-cecb-4218-8469-50fec8ba2a83","status":"accepted"}
+{"task_id":"3c742085-cecb-4218-8469-50fec8ba2a83","status":"running","fsm":"global_planner","stage":"DETECT","sub_stage":"look_at_food"}
+{"task_id":"3c742085-cecb-4218-8469-50fec8ba2a83","status":"failed","fsm":"global_planner","stage":"DETECT","sub_stage":"look_at_food","error_code":"TAG_NOT_FOUND","message":"检测阶段未找到食材标签"}
+```
+
+Task Manager 在启动 FSM 前登记任务。重复收到同一 ID 和标签时重发最新反馈，同一 ID 搭配其他标签则拒绝。Web 等待回执 3 秒后会显示「受理待确认」。重试沿用原 ID。当前 mock 的去重记录保存在进程内。Task Manager 重启后，现场人员先确认设备和当前任务，再开始新一轮联调。
+
+```text
+hotpotos/
+├── console.py             Web HTTP 入口，保存页面所需任务状态
+├── web/                   选菜确认、任务进度和结果
+├── task_protocol.py       话题名、任务请求校验和反馈状态
+├── ros_tasks.py           ROS 2 的收发及 mock 节点接线
+├── mock_task_manager.py   模拟接单、去重和 FSM 反馈
+└── scheduler.py           原单篮计时的独立命令行入口
+```
+
+验证条件和结果见 [Web 与 Task Manager 联调记录](../experiments/task-manager-console-smoke.md)。
 
 ### 命令行
+
+在仓库根目录用 Python 3.10 或更新版本运行单篮计时演示，无需设备或第三方 Python 包。
 
 ```bash
 python3 -m hotpotos.scheduler demo_a

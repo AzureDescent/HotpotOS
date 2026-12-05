@@ -1,64 +1,102 @@
 const form = document.querySelector("#order");
 const ingredient = document.querySelector("#ingredient");
 const start = document.querySelector("#start");
+const retry = document.querySelector("#retry");
 const status = document.querySelector("#status");
+const mode = document.querySelector("#mode");
+const connection = document.querySelector("#connection");
 const currentIngredient = document.querySelector("#current-ingredient");
-const countdown = document.querySelector("#countdown");
+const stage = document.querySelector("#stage");
 const progress = document.querySelector("#progress");
+const taskMessage = document.querySelector("#task-message");
+const taskId = document.querySelector("#task-id");
 const error = document.querySelector("#error");
-const activeStages = new Set(["placing", "cooking", "retrieving"]);
+
 const ingredients = new Map();
 const stageLabels = {
-  idle: "选好食材就可以开始",
-  placing: "正在下锅",
-  cooking: "正在涮煮",
-  retrieving: "正在捞出",
-  completed: "已捞出，可以开吃",
+  DETECT: "检测",
+  MOVE_TO_FOOD: "移向食材",
+  GRAB: "夹取",
+  MOVE_TO_POT: "移向锅位",
+  RELEASE: "释放",
+  RETURN: "回位",
 };
+const subStageLabels = {look_at_pot: "观察锅位", look_at_food: "观察食材"};
+const statusLabels = {
+  idle: "请选择食材",
+  submitted: "等待受理",
+  unconfirmed: "受理待确认",
+  accepted: "已受理",
+  running: "执行中",
+  succeeded: "任务成功",
+  failed: "任务失败",
+  rejected: "任务未受理",
+};
+const activeStatuses = new Set(["submitted", "unconfirmed", "accepted", "running"]);
+const modeLabels = {mock: "模拟模式", "ros-mock": "ROS 2 模拟模式", ros: "ROS 2 实机模式"};
 
-let busy = false;
-let submitting = false;
+let state = {status: "idle"};
 let connected = false;
+let managerReady = false;
 let menuLoaded = false;
+let submitting = false;
+let pendingRequest = null;
 let revision = 0;
 
-function updateControls() {
-  ingredient.disabled = !connected || !menuLoaded || busy || submitting;
-  start.disabled = ingredient.disabled || !ingredient.value;
+function show(element, message) {
+  if (element.textContent !== message) element.textContent = message;
+  element.hidden = !message;
 }
 
-function renderStatus(state) {
-  busy = activeStages.has(state.stage);
-  if (busy && menuLoaded) ingredient.value = state.ingredient_id;
-  const item = ingredients.get(state.ingredient_id);
-  currentIngredient.hidden = !item;
-  currentIngredient.textContent = item?.name ?? "";
-  const label = stageLabels[state.stage] ?? state.message;
-  if (status.textContent !== label) status.textContent = label;
-  status.dataset.stage = state.stage;
-  const remaining = state.remaining_seconds;
-  countdown.textContent = remaining === null
-    ? "—"
-    : `${String(Math.floor(remaining / 60)).padStart(2, "0")}:${String(remaining % 60).padStart(2, "0")}`;
-  progress.hidden = remaining === null || !item?.seconds;
-  if (!progress.hidden) {
-    progress.max = item.seconds;
-    progress.value = item.seconds - remaining;
+function retryRequest() {
+  if (state.status === "unconfirmed") {
+    return {task_id: state.task_id, food_tag_id: state.food_tag_id};
   }
+  return activeStatuses.has(state.status) ? null : pendingRequest;
+}
+
+function updateControls() {
+  const ready = connected && managerReady && menuLoaded && !submitting;
+  const canRetry = Boolean(retryRequest());
+  ingredient.disabled = !ready || activeStatuses.has(state.status) || canRetry;
+  start.disabled = ingredient.disabled || !ingredient.value;
+  retry.hidden = !canRetry;
+  retry.disabled = !ready;
+  show(connection, connected
+    ? (managerReady ? "" : "等待 Task Manager 连接")
+    : "等待 Web 后端连接");
+}
+
+function renderStatus(result) {
+  state = result;
+  if (pendingRequest && pendingRequest.task_id === state.task_id) {
+    pendingRequest = null;
+    show(error, "");
+  }
+  const item = ingredients.get(state.food_tag_id);
+  show(currentIngredient, item?.name ?? "");
+  show(status, pendingRequest && !activeStatuses.has(state.status)
+    ? "受理待确认"
+    : (statusLabels[state.status] ?? state.status));
+  status.dataset.status = state.status;
+
+  const labels = [state.fsm, stageLabels[state.stage] ?? state.stage,
+    subStageLabels[state.sub_stage] ?? state.sub_stage];
+  show(stage, labels.filter(Boolean).join(" / "));
+  const step = Object.keys(stageLabels).indexOf(state.stage);
+  progress.hidden = step < 0;
+  if (!progress.hidden) progress.value = state.status === "succeeded" ? progress.max : step;
+  show(taskMessage, [state.message, state.error_code].filter(Boolean).join(" · "));
+  show(taskId, state.task_id ? `任务 ID ${state.task_id}` : "");
   updateControls();
 }
 
-function showError(message) {
-  error.textContent = message;
-  error.hidden = !message;
-}
-
 async function loadMenu() {
-  const response = await fetch("/api/ingredients");
+  const response = await fetch("/api/ingredients", {signal: AbortSignal.timeout(5000)});
   if (!response.ok) throw new Error("menu unavailable");
   for (const item of await response.json()) {
-    ingredients.set(item.id, item);
-    ingredient.add(new Option(`${item.name} · 模拟 ${item.seconds} 秒`, item.id));
+    ingredients.set(item.food_tag_id, item);
+    ingredient.add(new Option(item.name, item.food_tag_id));
   }
   menuLoaded = true;
 }
@@ -67,59 +105,71 @@ async function poll() {
   const requestRevision = revision;
   try {
     if (!menuLoaded) await loadMenu();
-    const response = await fetch("/api/status");
+    const response = await fetch("/api/status", {signal: AbortSignal.timeout(5000)});
     if (!response.ok) throw new Error("status unavailable");
-    const state = await response.json();
+    const result = await response.json();
     if (requestRevision === revision && !submitting) {
       connected = true;
-      renderStatus(state);
+      managerReady = result.manager_ready;
+      show(mode, modeLabels[result.mode] ?? "");
+      renderStatus(result);
     }
   } catch {
     if (requestRevision === revision && !submitting) {
       connected = false;
-      status.textContent = "连接中断";
-      delete status.dataset.stage;
-      countdown.textContent = "—";
-      progress.hidden = true;
       updateControls();
     }
   } finally {
-    window.setTimeout(poll, 250);
+    window.setTimeout(poll, 300);
   }
 }
 
-ingredient.addEventListener("change", () => {
-  showError("");
-  updateControls();
-});
-
-form.addEventListener("submit", async (event) => {
-  event.preventDefault();
-  if (start.disabled) return;
+async function sendTask(request) {
   submitting = true;
   revision += 1;
+  show(error, "");
   updateControls();
-  showError("");
   try {
     const response = await fetch("/api/start", {
       method: "POST",
       headers: {"Content-Type": "application/json"},
-      body: JSON.stringify({ingredient_id: ingredient.value}),
+      body: JSON.stringify(request),
+      signal: AbortSignal.timeout(5000),
     });
     const result = await response.json();
     if (response.ok) {
+      pendingRequest = null;
       renderStatus(result);
     } else {
-      if (response.status === 409) busy = true;
-      showError(result.message);
+      show(error, result.message);
     }
   } catch {
+    pendingRequest = request;
     connected = false;
-    showError("启动请求未确认，请等待状态恢复");
+    renderStatus(state);
+    show(error, "未收到提交回执，请等待连接恢复");
   } finally {
     submitting = false;
     updateControls();
   }
+}
+
+ingredient.addEventListener("change", () => {
+  show(error, "");
+  updateControls();
+});
+
+form.addEventListener("submit", (event) => {
+  event.preventDefault();
+  if (start.disabled) return;
+  const item = ingredients.get(Number(ingredient.value));
+  if (!item || !window.confirm(`确认提交「${item.name}」？`)) return;
+  sendTask({task_id: window.crypto.randomUUID(), food_tag_id: item.food_tag_id});
+});
+
+retry.addEventListener("click", () => {
+  const request = retryRequest();
+  if (request && !retry.disabled) sendTask(request);
 });
 
 poll();

@@ -15,7 +15,7 @@
         <p class="brand">HotpotOS</p>
         <h1>涮搭子</h1>
       </div>
-      <span class="mode">模拟模式</span>
+      <span id="mode" class="mode" hidden></span>
     </header>
 
     <div class="panels">
@@ -24,7 +24,8 @@
         <select id="ingredient" name="ingredient" required disabled>
           <option value="">请选择食材</option>
         </select>
-        <button id="start" type="submit" disabled>开始涮煮</button>
+        <button id="start" type="submit" disabled>确认提交</button>
+        <button id="retry" type="button" hidden>重试当前任务</button>
         <p id="error" role="alert" hidden></p>
       </form>
 
@@ -32,11 +33,11 @@
         <h2 id="status-label">当前状态</h2>
         <p id="current-ingredient" hidden></p>
         <p id="status" aria-live="polite">等待连接</p>
-        <div class="timer">
-          <span id="timer-label">涮煮剩余</span>
-          <output id="countdown" aria-labelledby="timer-label" aria-live="off">—</output>
-        </div>
-        <progress id="progress" aria-label="涮煮进度" hidden></progress>
+        <p id="connection" role="status" hidden></p>
+        <p id="stage" hidden></p>
+        <progress id="progress" aria-label="已完成的任务阶段" max="6" hidden></progress>
+        <p id="task-message" aria-live="polite" hidden></p>
+        <p id="task-id" hidden></p>
       </section>
     </div>
   </main>

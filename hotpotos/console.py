@@ -1,15 +1,22 @@
-"""Serve the localhost-only HotpotOS simulation console."""
+"""Serve the localhost-only HotpotOS Task Manager console."""
 
 import argparse
 import json
-import math
+import logging
 import time
+from contextlib import ExitStack
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from threading import Lock, Thread
+from threading import Lock
 
-from hotpotos.scheduler import DEMO_INGREDIENTS, SimulatedExecutor, run_cycle
+from hotpotos.mock_task_manager import MockTaskManager
+from hotpotos.task_protocol import (
+    DEMO_FOOD_TAG_ID,
+    FEEDBACK_STATUSES,
+    TERMINAL_STATUSES,
+    parse_request,
+)
 
 WEB = Path(__file__).with_name("web")
 ASSETS = {
@@ -17,54 +24,88 @@ ASSETS = {
     "/style.css": ("style.css", "text/css"),
     "/console.js": ("console.js", "text/javascript"),
 }
-ACTIVE_STAGES = {"placing", "cooking", "retrieving"}
+ACK_TIMEOUT_SECONDS = 3
 
 
-class Simulation:
+class ConsoleTasks:
     def __init__(self):
-        self.lock = Lock()
-        self.stage = "idle"
-        self.ingredient_id = None
-        self.message = "等待开始"
-        self.deadline = None
+        self._lock = Lock()
+        self._current_id = None
+        self._tasks = {}
+        self._ack_deadline = 0
+
+    def _snapshot(self, task):
+        if task["status"] == "submitted" and time.monotonic() >= self._ack_deadline:
+            return {**task, "status": "unconfirmed"}
+        return task
 
     def status(self):
-        with self.lock:
-            remaining = None
-            if self.deadline is not None:
-                remaining = max(0, math.ceil(self.deadline - time.monotonic()))
-            return {
-                "stage": self.stage,
-                "ingredient_id": self.ingredient_id,
-                "message": self.message,
-                "remaining_seconds": remaining,
-            }
+        with self._lock:
+            return self._snapshot(self._tasks.get(self._current_id, {"status": "idle"}))
 
-    def start(self, ingredient_id):
-        with self.lock:
-            if self.stage in ACTIVE_STAGES:
-                return False
-            self.stage = "placing"
-            self.ingredient_id = ingredient_id
-            self.message = "放篮中"
-            self.deadline = None
-            Thread(target=self._run, args=(ingredient_id,), daemon=True).start()
-        return True
+    def start(self, request, client):
+        task_id = request["task_id"]
+        with self._lock:
+            previous = self._tasks.get(task_id)
+            if previous is not None:
+                if previous["food_tag_id"] != request["food_tag_id"]:
+                    return HTTPStatus.CONFLICT, {"message": "此任务 ID 已关联其他食材"}
+                snapshot = self._snapshot(previous)
+                if snapshot["status"] != "unconfirmed":
+                    return HTTPStatus.OK, snapshot
+            elif self._current_id is not None:
+                active = self._tasks[self._current_id]["status"] not in TERMINAL_STATUSES
+                if active:
+                    return HTTPStatus.CONFLICT, {"message": "请等待当前任务的结果"}
+            if not client.ready():
+                return HTTPStatus.SERVICE_UNAVAILABLE, {"message": "等待 Task Manager 连接"}
+            self._current_id = task_id
+            self._tasks[task_id] = {**request, "status": "submitted"}
+            self._ack_deadline = time.monotonic() + ACK_TIMEOUT_SECONDS
 
-    def _run(self, ingredient_id):
-        _, seconds = DEMO_INGREDIENTS[ingredient_id]
-
-        def update(stage, message):
-            with self.lock:
-                self.stage = stage
-                self.message = message
-                self.deadline = time.monotonic() + seconds if stage == "cooking" else None
-
+        # The local mock can deliver a receipt during submit(), so release the lock first.
         try:
-            run_cycle(SimulatedExecutor(action_seconds=1), seconds, on_stage=update)
+            client.submit(request)
         except Exception:
-            update("failed", "模拟任务异常，请重新开始")
-            raise
+            logging.exception("Unable to confirm task publication")
+            with self._lock:
+                if self._current_id == task_id and self._tasks[task_id]["status"] == "submitted":
+                    self._ack_deadline = 0
+        with self._lock:
+            return HTTPStatus.ACCEPTED, self._snapshot(self._tasks[task_id])
+
+    def receive_feedback(self, feedback):
+        if not isinstance(feedback, dict):
+            return
+        task_id = feedback.get("task_id")
+        status = feedback.get("status")
+        if not isinstance(task_id, str) or not isinstance(status, str) or status not in FEEDBACK_STATUSES:
+            return
+        with self._lock:
+            previous = self._tasks.get(task_id)
+            if previous is None or previous["status"] in TERMINAL_STATUSES:
+                return
+            if feedback.get("food_tag_id", previous["food_tag_id"]) != previous["food_tag_id"]:
+                return
+            if previous["status"] == "running" and status in {"accepted", "rejected"}:
+                return
+            details = {
+                key: feedback[key]
+                for key in ("fsm", "stage", "sub_stage", "error_code", "message")
+                if isinstance(feedback.get(key), str)
+            }
+            if status in {"failed", "succeeded"}:
+                for key in ("fsm", "stage"):
+                    if key in previous:
+                        details.setdefault(key, previous[key])
+                if details.get("stage") == previous.get("stage") and "sub_stage" in previous:
+                    details.setdefault("sub_stage", previous["sub_stage"])
+            self._tasks[task_id] = {
+                "task_id": task_id,
+                "food_tag_id": previous["food_tag_id"],
+                "status": status,
+                **details,
+            }
 
 
 class ConsoleHandler(BaseHTTPRequestHandler):
@@ -81,12 +122,13 @@ class ConsoleHandler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         if self.path == "/api/status":
-            self.send_json(HTTPStatus.OK, self.server.simulation.status())
+            self.send_json(HTTPStatus.OK, {
+                **self.server.tasks.status(),
+                "mode": self.server.mode,
+                "manager_ready": self.server.task_client.ready(),
+            })
         elif self.path == "/api/ingredients":
-            self.send_json(HTTPStatus.OK, [
-                {"id": key, "name": name, "seconds": seconds}
-                for key, (name, seconds) in DEMO_INGREDIENTS.items()
-            ])
+            self.send_json(HTTPStatus.OK, [self.server.ingredient])
         elif self.path in ASSETS:
             name, content_type = ASSETS[self.path]
             self.send_content(HTTPStatus.OK, (WEB / name).read_bytes(), content_type)
@@ -101,28 +143,50 @@ class ConsoleHandler(BaseHTTPRequestHandler):
             size = int(self.headers.get("Content-Length", "0"))
             if self.headers.get_content_type() != "application/json" or not 0 < size <= 256:
                 raise ValueError
-            payload = json.loads(self.rfile.read(size))
-            if not isinstance(payload, dict) or payload.keys() != {"ingredient_id"}:
+            request = parse_request(json.loads(self.rfile.read(size)))
+            if request["food_tag_id"] != self.server.ingredient["food_tag_id"]:
                 raise ValueError
-            ingredient_id = payload["ingredient_id"]
-            if not isinstance(ingredient_id, str) or ingredient_id not in DEMO_INGREDIENTS:
-                raise ValueError
-        except ValueError:
-            self.send_json(HTTPStatus.BAD_REQUEST, {"message": "请选择有效的食材"})
+        except (ValueError, RecursionError):
+            self.send_json(HTTPStatus.BAD_REQUEST, {"message": "任务 ID 或食材标签无效"})
             return
-        if not self.server.simulation.start(ingredient_id):
-            self.send_json(HTTPStatus.CONFLICT, {"message": "已有模拟任务运行中"})
-            return
-        self.send_json(HTTPStatus.ACCEPTED, self.server.simulation.status())
+        status, result = self.server.tasks.start(request, self.server.task_client)
+        self.send_json(status, result)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=8000)
+    parser.add_argument("--mode", choices=("mock", "ros-mock", "ros"), default="mock")
+    parser.add_argument("--food-tag-id", type=int)
+    parser.add_argument("--food-name", default="肥牛卷")
+    parser.add_argument("--mock-fail", choices=("detect",))
     args = parser.parse_args()
-    with ThreadingHTTPServer(("127.0.0.1", args.port), ConsoleHandler) as server:
-        server.simulation = Simulation()
-        print(f"模拟控制台 http://127.0.0.1:{server.server_port}", flush=True)
+    if args.mode == "ros" and args.food_tag_id is None:
+        parser.error("--mode ros requires the actual --food-tag-id")
+    if args.food_tag_id is not None and args.food_tag_id < 0:
+        parser.error("--food-tag-id must be nonnegative")
+    if args.mock_fail and args.mode != "mock":
+        parser.error("--mock-fail is for local mock mode")
+    food_tag_id = DEMO_FOOD_TAG_ID if args.food_tag_id is None else args.food_tag_id
+    tasks = ConsoleTasks()
+
+    with ExitStack() as stack:
+        if args.mode == "mock":
+            client = MockTaskManager(food_tag_id, tasks.receive_feedback, fail_detect=bool(args.mock_fail))
+            stack.callback(client.close)
+        else:
+            try:
+                from hotpotos.ros_tasks import open_task_client
+            except ImportError as error:
+                parser.exit(1, f"ROS 2 unavailable; source the Humble environment first: {error}\n")
+            client = stack.enter_context(open_task_client(tasks.receive_feedback))
+
+        server = stack.enter_context(ThreadingHTTPServer(("127.0.0.1", args.port), ConsoleHandler))
+        server.tasks = tasks
+        server.task_client = client
+        server.mode = args.mode
+        server.ingredient = {"food_tag_id": food_tag_id, "name": args.food_name}
+        print(f"HotpotOS ({args.mode}) http://127.0.0.1:{server.server_port}", flush=True)
         try:
             server.serve_forever()
         except KeyboardInterrupt:
