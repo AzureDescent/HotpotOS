@@ -21,7 +21,13 @@ const stageLabels = {
   RELEASE: "释放",
   RETURN: "回位",
 };
-const subStageLabels = {look_at_pot: "观察锅位", look_at_food: "观察食材"};
+const subStageLabels = {
+  look_at_pot: "观察锅位",
+  look_at_food: "观察食材",
+  return_from_detection: "结束观测并回位",
+  retreat: "撤离锅位",
+  go_home: "回零位",
+};
 const statusLabels = {
   idle: "请选择食材",
   submitted: "等待受理",

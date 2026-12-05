@@ -55,7 +55,7 @@ python3 -m hotpotos.console --mode ros --food-tag-id "$FOOD_TAG_ID" --food-name 
 | `/hotpotos/task/submit` | Web 后端 → Task Manager | `task_id` 为小写带连字符的 UUID，`food_tag_id` 为非负整数 |
 | `/hotpotos/task/feedback` | Task Manager → Web 后端 | 每条包含 `task_id`、`status`，进度附 `fsm`、`stage`、可选 `sub_stage`，失败或拒绝附 `error_code`、`message` |
 
-两条话题都是 `std_msgs/msg/String`，JSON 放在 `data`。QoS 使用 Reliable、Volatile、Keep Last 10。状态依次为 `accepted`、`running`、`succeeded` 或 `failed`，接单拒绝发 `rejected`。阶段使用 v0.4 的名称，例如 `global_planner / DETECT / look_at_food`。
+两条话题都是 `std_msgs/msg/String`，JSON 放在 `data`。QoS 使用 Reliable、Volatile、Keep Last 10。状态依次为 `accepted`、`running`、`succeeded` 或 `failed`，接单拒绝发 `rejected`。阶段使用 v0.4 的名称，例如 `global_planner / DETECT / look_at_food`。mock Task Manager 调用 [global_planner 状态机](global-planner.md)，由模拟 Detector 和 Control 返回动作结果。
 
 ```jsonl
 {"task_id":"3c742085-cecb-4218-8469-50fec8ba2a83","food_tag_id":7}
@@ -72,7 +72,8 @@ hotpotos/
 ├── web/                   选菜确认、任务进度和结果
 ├── task_protocol.py       话题名、任务请求校验和反馈状态
 ├── ros_tasks.py           ROS 2 的收发及 mock 节点接线
-├── mock_task_manager.py   模拟接单、去重和 FSM 反馈
+├── mock_task_manager.py   模拟接单、去重、Detector 和 Control
+├── global_planner.py      v0.4 状态机和途径点生成
 └── scheduler.py           原单篮计时的独立命令行入口
 ```
 

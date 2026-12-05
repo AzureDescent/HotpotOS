@@ -93,7 +93,7 @@ class ConsoleTasks:
                 return
             details = {
                 key: feedback[key]
-                for key in ("fsm", "stage", "sub_stage", "error_code", "message")
+                for key in ("fsm", "fsm_state", "stage", "sub_stage", "error_code", "message")
                 if isinstance(feedback.get(key), str)
             }
             if status in {"failed", "succeeded"}:
