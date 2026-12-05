@@ -9,7 +9,7 @@ from rclpy.executors import ExternalShutdownException, SingleThreadedExecutor
 from rclpy.qos import DurabilityPolicy, HistoryPolicy, QoSProfile, ReliabilityPolicy
 from std_msgs.msg import String
 
-from hotpotos.task_protocol import FEEDBACK_TOPIC, SUBMIT_TOPIC, parse_request
+from hotpotos.task_protocol import FEEDBACK_TOPIC, SUBMIT_TOPIC
 
 QOS = QoSProfile(
     history=HistoryPolicy.KEEP_LAST,
@@ -75,8 +75,15 @@ def open_task_client(receive_feedback):
 def serve_mock(food_tag_id, *, fail_detect):
     from hotpotos.mock_task_manager import MockTaskManager
 
+    def create_manager(_node, emit):
+        return MockTaskManager(food_tag_id, emit, fail_detect=fail_detect)
+
+    serve_task_manager(create_manager, node_name="hotpotos_mock_task_manager")
+
+
+def serve_task_manager(create_manager, *, node_name):
     rclpy.init(args=[])
-    node = rclpy.create_node("hotpotos_mock_task_manager")
+    node = rclpy.create_node(node_name)
     try:
         publisher = node.create_publisher(String, FEEDBACK_TOPIC, QOS)
 
@@ -84,21 +91,23 @@ def serve_mock(food_tag_id, *, fail_detect):
             if rclpy.ok():
                 publisher.publish(String(data=json.dumps(feedback, ensure_ascii=False)))
 
-        mock = MockTaskManager(food_tag_id, emit, fail_detect=fail_detect)
+        manager = create_manager(node, emit)
         try:
             def receive(message):
                 try:
-                    request = parse_request(json.loads(message.data))
+                    manager.submit(json.loads(message.data))
                 except (ValueError, RecursionError):
                     node.get_logger().warning("Ignoring malformed task submission")
-                    return
-                mock.submit(request)
 
             node.create_subscription(String, SUBMIT_TOPIC, receive, QOS)
-            node.get_logger().info(f"Mock Task Manager ready for food_tag_id={food_tag_id}")
+            node.create_timer(1.0, manager.replay_latest)
+            if manager.recovery_required:
+                node.get_logger().warning("Task Manager awaiting station recovery confirmation")
+            else:
+                node.get_logger().info("Task Manager ready")
             rclpy.spin(node)
         finally:
-            mock.close()
+            manager.close()
     except (KeyboardInterrupt, ExternalShutdownException):
         pass
     finally:

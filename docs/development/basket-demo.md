@@ -4,6 +4,8 @@
 
 ### 浏览器控制台与 Task Manager
 
+独立 Task Manager 的启动、去重和中断恢复方式见 [Task Manager](task-manager.md)。
+
 在仓库根目录用 Python 3.10 或更新版本运行本地 mock，无需 ROS 2 或硬件。
 
 ```bash
@@ -64,7 +66,7 @@ python3 -m hotpotos.console --mode ros --food-tag-id "$FOOD_TAG_ID" --food-name 
 {"task_id":"3c742085-cecb-4218-8469-50fec8ba2a83","status":"failed","fsm":"global_planner","stage":"DETECT","sub_stage":"look_at_food","error_code":"TAG_NOT_FOUND","message":"检测阶段未找到食材标签"}
 ```
 
-Task Manager 在启动 FSM 前登记任务。重复收到同一 ID 和标签时重发最新反馈，同一 ID 搭配其他标签则拒绝。Web 等待回执 3 秒后会显示「受理待确认」。重试沿用原 ID。当前 mock 的去重记录保存在进程内。Task Manager 重启后，现场人员先确认设备和当前任务，再开始新一轮联调。
+Task Manager 在启动 FSM 前登记任务。重复收到同一 ID 和标签时重发最新反馈，同一 ID 搭配其他标签则拒绝。Web 等待回执 3 秒后会显示「受理待确认」。重试沿用原 ID。
 
 ```text
 hotpotos/
@@ -72,7 +74,8 @@ hotpotos/
 ├── web/                   选菜确认、任务进度和结果
 ├── task_protocol.py       话题名、任务请求校验和反馈状态
 ├── ros_tasks.py           ROS 2 的收发及 mock 节点接线
-├── mock_task_manager.py   模拟接单、去重、Detector 和 Control
+├── task_manager.py       接单、去重、Planner 调度和任务记录
+├── mock_task_manager.py   模拟 Detector 和 Control
 ├── global_planner.py      v0.4 状态机和途径点生成
 └── scheduler.py           原单篮计时的独立命令行入口
 ```
