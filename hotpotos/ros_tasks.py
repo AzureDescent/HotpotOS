@@ -5,7 +5,7 @@ from contextlib import contextmanager
 from threading import Thread
 
 import rclpy
-from rclpy.executors import ExternalShutdownException, SingleThreadedExecutor
+from rclpy.executors import ExternalShutdownException, MultiThreadedExecutor, SingleThreadedExecutor
 from rclpy.qos import DurabilityPolicy, HistoryPolicy, QoSProfile, ReliabilityPolicy
 from std_msgs.msg import String
 
@@ -84,6 +84,9 @@ def serve_mock(food_tag_id, *, fail_detect):
 def serve_task_manager(create_manager, *, node_name):
     rclpy.init(args=[])
     node = rclpy.create_node(node_name)
+    executor = MultiThreadedExecutor(num_threads=4)
+    executor.add_node(node)
+    spin_thread = Thread(target=executor.spin, daemon=True)
     try:
         publisher = node.create_publisher(String, FEEDBACK_TOPIC, QOS)
 
@@ -105,11 +108,17 @@ def serve_task_manager(create_manager, *, node_name):
                 node.get_logger().warning("Task Manager awaiting station recovery confirmation")
             else:
                 node.get_logger().info("Task Manager ready")
-            rclpy.spin(node)
+            spin_thread.start()
+            while spin_thread.is_alive():
+                spin_thread.join(timeout=0.2)
+        except (KeyboardInterrupt, ExternalShutdownException):
+            pass
         finally:
+            # Executor is still spinning here so cancel/stop ROS callbacks complete cleanly
             manager.close()
-    except (KeyboardInterrupt, ExternalShutdownException):
-        pass
     finally:
+        executor.shutdown()
+        if spin_thread.is_alive():
+            spin_thread.join(timeout=2.0)
         node.destroy_node()
         rclpy.try_shutdown()

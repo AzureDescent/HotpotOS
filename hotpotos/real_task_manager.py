@@ -72,15 +72,27 @@ def main() -> int:
         parser.exit(1, f"请先加载 ROS 2 Humble 和 HotPotter 工作区：{error}\n")
 
     def create_manager(node, emit):
+        control = RosControlAdapter(node, **adapter_opts)
         planner = GlobalPlanner(
             cfg,
             RosDetectorAdapter(node),
-            RosControlAdapter(node, **adapter_opts),
+            control,
             clock_sec=lambda: node.get_clock().now().nanoseconds * 1e-9,
         )
-        return TaskManager(
+        manager = TaskManager(
             tags, planner.run, emit, state_db=args.state_db, ack_recovery=args.ack_recovery
         )
+        orig_close = manager.close
+
+        def close_with_stop():
+            try:
+                control.stop(timeout_sec=1.5)
+            except Exception:
+                pass
+            orig_close()
+
+        manager.close = close_with_stop
+        return manager
 
     try:
         serve_task_manager(create_manager, node_name="hotpotos_real_task_manager")
