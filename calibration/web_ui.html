@@ -1,0 +1,361 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>HotpotOS Screen-AprilTag Hand-Eye Calibration</title>
+  <style>
+    :root {
+      --bg: #0f1419;
+      --panel: #182028;
+      --border: #283542;
+      --text: #e6edf3;
+      --muted: #8b9bb0;
+      --accent: #38bdf8;
+      --ok: #22c55e;
+      --warn: #f59e0b;
+      --bad: #ef4444;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.45;
+    }
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 12px 20px;
+      border-bottom: 1px solid var(--border);
+      background: #121820;
+    }
+    header h1 { font-size: 16px; margin: 0; font-weight: 600; }
+    .pills { display: flex; gap: 8px; flex-wrap: wrap; font-size: 12px; }
+    .pill {
+      padding: 3px 9px;
+      border-radius: 999px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      color: var(--muted);
+    }
+    .pill.ok { border-color: #166534; color: #86efac; background: #052e16; }
+    .pill.warn { border-color: #92400e; color: #fcd34d; background: #451a03; }
+    .pill.bad { border-color: #991b1b; color: #fca5a5; background: #450a0a; }
+    main {
+      display: grid;
+      grid-template-columns: minmax(420px, 1.35fr) minmax(360px, 1fr);
+      gap: 16px;
+      padding: 16px 20px;
+      max-width: 1520px;
+      margin: 0 auto;
+    }
+    @media (max-width: 980px) { main { grid-template-columns: 1fr; } }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px;
+      margin-bottom: 14px;
+    }
+    .card h2 {
+      font-size: 13px;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--muted);
+      margin: 0 0 10px 0;
+    }
+    .stream-wrap {
+      position: relative;
+      background: #000;
+      border-radius: 8px;
+      overflow: hidden;
+      border: 1px solid var(--border);
+    }
+    .stream-wrap img { width: 100%; display: block; }
+    .controls { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+    button {
+      background: #23303d;
+      color: var(--text);
+      border: 1px solid #354759;
+      border-radius: 7px;
+      padding: 8px 13px;
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+    button:hover { border-color: var(--accent); }
+    button.primary { background: #0284c7; border-color: #0ea5e9; color: #fff; }
+    button.ok { background: #15803d; border-color: #22c55e; color: #fff; }
+    button.warn { background: #b45309; border-color: #f59e0b; color: #fff; }
+    button.danger { background: #991b1b; border-color: #ef4444; color: #fff; }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    .msg {
+      margin-top: 10px;
+      padding: 8px 10px;
+      border-radius: 7px;
+      font-size: 13px;
+      background: #111820;
+      border: 1px solid var(--border);
+      min-height: 36px;
+    }
+    .msg.ok { border-color: #166534; color: #86efac; }
+    .msg.err { border-color: #991b1b; color: #fca5a5; }
+    .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; font-size: 13px; }
+    .kv { background: #111820; padding: 8px 10px; border-radius: 6px; border: 1px solid var(--border); }
+    .kv .k { font-size: 11px; color: var(--muted); }
+    .kv .v { font-family: ui-monospace, monospace; font-size: 13px; margin-top: 2px; }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    th, td { padding: 6px 8px; border-bottom: 1px solid var(--border); text-align: left; }
+    th { color: var(--muted); font-weight: 500; }
+    tr.rejected { opacity: 0.55; }
+    .scroll-table { max-height: 320px; overflow-y: auto; }
+    code, pre { font-family: ui-monospace, monospace; font-size: 12px; }
+    pre {
+      background: #0d1217;
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      padding: 10px;
+      overflow-x: auto;
+      margin: 8px 0 0 0;
+    }
+    .small { font-size: 12px; color: var(--muted); }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>HotpotOS 手眼标定控制台（Screen AprilTag · PiPER-X）</h1>
+    <div class="pills">
+      <span id="p-arm" class="pill">Arm: --</span>
+      <span id="p-steady" class="pill">Motion: --</span>
+      <span id="p-board" class="pill">Board: --</span>
+      <span id="p-samples" class="pill">Samples: 0</span>
+    </div>
+  </header>
+
+  <main>
+    <section>
+      <div class="card">
+        <h2>Live Camera + Multi-Tag PnP Preview</h2>
+        <div class="stream-wrap">
+          <img id="stream" src="/stream.mjpg" alt="Camera Stream" />
+        </div>
+        <div class="controls">
+          <button class="primary" id="btn-capture" onclick="captureSample()">采集样本 [Space]</button>
+          <button class="ok" id="btn-solve" onclick="solveCalib()">解算 Hand-Eye</button>
+          <button id="btn-save" onclick="saveCalib(false)" disabled>保存本地 YAML</button>
+          <button class="warn" id="btn-deploy" onclick="saveCalib(true)" disabled>覆盖部署到 HotPotter (含备份)</button>
+          <button class="danger" onclick="resetSession()">清空重来</button>
+        </div>
+        <div id="status-msg" class="msg">提示：拖动机械臂对准电脑屏幕上的 AprilTag 阵列（保持至少 2 个 Tag 清晰可见），停稳后按 <b>空格</b> 采集 15~25 组不同俯仰/滚转/偏航视角样本。</div>
+      </div>
+
+      <div class="card">
+        <h2>Target Spec &amp; Live Arm State</h2>
+        <div class="grid2" id="live-kv"></div>
+      </div>
+    </section>
+
+    <section>
+      <div class="card">
+        <h2>Calibration Result &amp; Diagnostics</h2>
+        <div id="solve-summary" class="small">尚无解算结果（至少需要 4 组样本，建议 15~25 组）。</div>
+        <pre id="yaml-preview" style="display:none;"></pre>
+      </div>
+
+      <div class="card">
+        <h2>Captured Samples (<span id="sample-count">0</span>)</h2>
+        <div class="scroll-table">
+          <table>
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>Tags</th>
+                <th>Z (mm)</th>
+                <th>RMSE (px)</th>
+                <th>Pos Err</th>
+                <th>Rot Err</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody id="sample-rows"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    let lastSolved = false;
+    let busyCapture = false;
+
+    function setMsg(text, kind) {
+      const el = document.getElementById("status-msg");
+      el.className = "msg" + (kind ? " " + kind : "");
+      el.innerHTML = text;
+    }
+
+    async function api(path, method = "GET", body = null) {
+      const opts = { method };
+      if (body !== null) {
+        opts.headers = { "Content-Type": "application/json" };
+        opts.body = JSON.stringify(body);
+      }
+      const r = await fetch(path, opts);
+      return await r.json();
+    }
+
+    async function captureSample() {
+      if (busyCapture) return;
+      busyCapture = true;
+      setMsg("正在采集并验证静止状态...", "");
+      try {
+        const res = await api("/api/capture", "POST", {});
+        setMsg(res.message, res.ok ? "ok" : "err");
+        await refreshState();
+      } catch (e) {
+        setMsg("请求失败: " + e, "err");
+      } finally {
+        busyCapture = false;
+      }
+    }
+
+    async function solveCalib() {
+      setMsg("正在执行多算法线性求解 + SE(3) + 2D 重投影 Bundle Adjustment + LOOCV...", "");
+      try {
+        const res = await api("/api/solve", "POST", { method: "Auto", auto_reject: true });
+        setMsg(res.message, res.ok ? "ok" : "err");
+        await refreshState();
+      } catch (e) {
+        setMsg("解算失败: " + e, "err");
+      }
+    }
+
+    async function saveCalib(deploy) {
+      if (deploy && !confirm("确认覆盖板端 ~/Workspace/HotPotter/calib/config/handeye.yaml？（会自动先创建 .bak 备份）")) {
+        return;
+      }
+      const res = await api("/api/save", "POST", { deploy });
+      setMsg(res.message, res.ok ? "ok" : "err");
+    }
+
+    async function toggleSample(idx, enabled) {
+      const res = await api("/api/toggle", "POST", { index: idx, enabled });
+      setMsg(res.message, res.ok ? "ok" : "err");
+      await refreshState();
+    }
+
+    async function deleteSample(idx) {
+      const res = await api("/api/delete", "POST", { index: idx });
+      setMsg(res.message, res.ok ? "ok" : "err");
+      await refreshState();
+    }
+
+    async function resetSession() {
+      if (!confirm("确认清空当前所有样本？")) return;
+      const res = await api("/api/reset", "POST", {});
+      setMsg(res.message, res.ok ? "ok" : "err");
+      await refreshState();
+    }
+
+    function setPill(id, text, cls) {
+      const el = document.getElementById(id);
+      el.textContent = text;
+      el.className = "pill" + (cls ? " " + cls : "");
+    }
+
+    async function refreshState() {
+      try {
+        const st = await api("/api/state");
+        const arm = st.arm_status;
+        if (arm) {
+          setPill("p-arm", `Arm: ${arm.ctrl_mode_name} / ${arm.arm_status_name}`, arm.arm_status === 0 ? "ok" : "bad");
+        } else {
+          setPill("p-arm", "Arm: waiting", "warn");
+        }
+        setPill("p-steady", st.arm_steady ? "Motion: STEADY" : "Motion: MOVING", st.arm_steady ? "ok" : "warn");
+        if (st.last_det && st.last_det.ok) {
+          const d = st.last_det;
+          setPill("p-board", `Board: ${d.tag_ids.length} tags (rmse ${d.reproj_rmse_px}px)`, d.tag_ids.length >= st.min_tags ? "ok" : "warn");
+        } else {
+          setPill("p-board", "Board: not visible", "bad");
+        }
+        setPill("p-samples", `Samples: ${st.samples.length}`, st.samples.length >= 15 ? "ok" : (st.samples.length >= 4 ? "warn" : ""));
+        document.getElementById("sample-count").textContent = st.samples.length;
+
+        const spec = st.spec;
+        const fl = st.flange;
+        const div = st.diversity;
+        document.getElementById("live-kv").innerHTML = `
+          <div class="kv"><div class="k">Target Board</div><div class="v">${spec.family} ${spec.layout} | tag=${(spec.tag_width_m*1000).toFixed(2)}mm gap=${(spec.gap_x_m*1000).toFixed(2)}mm</div></div>
+          <div class="kv"><div class="k">Flange Pose (mm / deg)</div><div class="v">${fl ? fl.xyz_mm.join(", ") + " | " + fl.rpy_deg.join(", ") : "--"}</div></div>
+          <div class="kv"><div class="k">Pose Diversity (Rotation Span)</div><div class="v">${div ? `max=${div.max_pair_deg}° | weakest_axis=${div.weakest_axis_deg}° (${div.sufficient ? "OK" : "需要更多俯仰/横滚变化"})` : "--"}</div></div>
+          <div class="kv"><div class="k">Session Dir</div><div class="v">${st.session_dir}</div></div>
+        `;
+
+        const cal = st.calibration;
+        const perMap = {};
+        if (cal && cal.per_sample) {
+          for (const r of cal.per_sample) perMap[r.index] = r;
+        }
+        if (cal) {
+          lastSolved = true;
+          document.getElementById("btn-save").disabled = false;
+          document.getElementById("btn-deploy").disabled = false;
+          document.getElementById("solve-summary").innerHTML = `
+            <div class="grid2">
+              <div class="kv"><div class="k">Method</div><div class="v">${cal.method} (kept ${cal.samples_kept}/${cal.samples_enabled})</div></div>
+              <div class="kv"><div class="k">Translation (mm)</div><div class="v">[${cal.xyz_mm.join(", ")}]</div></div>
+              <div class="kv"><div class="k">Quat (xyzw)</div><div class="v">[${cal.quat_xyzw.join(", ")}]</div></div>
+              <div class="kv"><div class="k">RPY (deg)</div><div class="v">[${cal.rpy_deg.join(", ")}]</div></div>
+              <div class="kv"><div class="k">Target Spread (mean / max)</div><div class="v">${cal.target_spread_mean_mm} / ${cal.target_spread_max_mm} mm | ${cal.target_spread_mean_deg} / ${cal.target_spread_max_deg}°</div></div>
+              <div class="kv"><div class="k">LOOCV / Reproj BA</div><div class="v">pos=${cal.loocv_pos_mm ?? "--"} mm | rot=${cal.loocv_rot_deg ?? "--"}° | rmse=${cal.reproj_rmse_px ?? "--"} px</div></div>
+            </div>
+          `;
+          const pre = document.getElementById("yaml-preview");
+          pre.style.display = "block";
+          pre.textContent = cal.yaml_text;
+        } else {
+          lastSolved = false;
+          document.getElementById("btn-save").disabled = true;
+          document.getElementById("btn-deploy").disabled = true;
+          document.getElementById("solve-summary").textContent = "尚无解算结果（至少需要 4 组样本，建议 15~25 组）。";
+          document.getElementById("yaml-preview").style.display = "none";
+        }
+
+        const rows = st.samples.map((s) => {
+          const r = perMap[s.index];
+          const rejected = !s.enabled || (r && !r.kept);
+          return `
+            <tr class="${rejected ? "rejected" : ""}">
+              <td>#${s.index}</td>
+              <td>[${s.tag_ids.join(",")}]</td>
+              <td>${s.z_mm.toFixed(1)}</td>
+              <td>${s.reproj_rmse_px.toFixed(2)}</td>
+              <td>${r ? r.pos_err_mm.toFixed(2) + " mm" : "--"}</td>
+              <td>${r ? r.rot_err_deg.toFixed(2) + "°" : "--"}</td>
+              <td>
+                <button onclick="toggleSample(${s.index}, ${!s.enabled})">${s.enabled ? "禁用" : "启用"}</button>
+                <button onclick="deleteSample(${s.index})">删</button>
+              </td>
+            </tr>
+          `;
+        }).join("");
+        document.getElementById("sample-rows").innerHTML = rows;
+      } catch (_e) {}
+    }
+
+    document.addEventListener("keydown", (e) => {
+      if (e.code === "Space" && document.activeElement.tagName !== "INPUT") {
+        e.preventDefault();
+        captureSample();
+      }
+    });
+
+    setInterval(refreshState, 600);
+    refreshState();
+  </script>
+</body>
+</html>

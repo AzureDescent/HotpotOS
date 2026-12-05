@@ -2,6 +2,14 @@
 
 以下为团队已借用的设备。系统镜像、固件、SDK 版本及联调结果以实机记录为准。
 
+## 实机核对（2026-12-05）
+
+- RDK X5：Ubuntu 22.04.5 LTS，系统版本 3.5.0，内核 6.1.83；ROS 2 Humble 与 TROS Humble 位于 `/opt/ros/humble`、`/opt/tros/humble`。
+- Gemini 305：USB `2bc5:0840` 识别正常，UVC 彩色流可用（重插会改变节点顺序：14:47 是 `/dev/video0`，15:05 是 `/dev/video6`；GREY 节点为深度/IR）。Orbbec SDK v2.10.6 预装于 `/opt/orbbec/`，深度流待验证。相机为团队共用，使用前与队友约定时段。
+- PiPER-X：尚未接入，CAN 未启用、无 USB-CAN 设备，SDK 与固件版本待核对。
+
+详见[基础环境测试](../experiments/basic-env-check.md)。
+
 ## 地瓜机器人 RDK X5（8 GB）
 
 主计算平台，用于相机接入、端侧推理和任务调度。

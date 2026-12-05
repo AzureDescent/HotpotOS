@@ -1,0 +1,2 @@
+# PiPER USB-CAN 热插拔：插上 1d50:606f 时触发 systemd 服务拉起接口
+ACTION=="add", SUBSYSTEM=="net", ATTRS{idVendor}=="1d50", ATTRS{idProduct}=="606f", TAG+="systemd", ENV{SYSTEMD_WANTS}="hotpotos-can.service"

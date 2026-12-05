@@ -1,0 +1,375 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>PiPER-X 只读反馈可视化</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: #0b0e13; color: #d7dce3;
+    font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    display: flex; height: 100vh; overflow: hidden;
+  }
+  #stage { flex: 1; position: relative; }
+  canvas { display: block; width: 100%; height: 100%; }
+  #hint {
+    position: absolute; left: 12px; bottom: 10px; color: #5b6572; font-size: 12px;
+  }
+  #panel {
+    width: 360px; height: 100vh; overflow-y: auto; padding: 14px 16px;
+    background: #10141b; border-left: 1px solid #1f2631;
+  }
+  h1 { font-size: 14px; margin: 0 0 4px; color: #eef2f7; font-weight: 600; }
+  .sub { font-size: 11px; color: #6b7684; margin-bottom: 12px; }
+  .conn { display: flex; gap: 8px; align-items: center; margin-bottom: 10px; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: #555; flex: none; }
+  .dot.on { background: #35d07f; box-shadow: 0 0 8px #35d07f88; }
+  .dot.err { background: #e04f4f; }
+  input#src {
+    flex: 1; min-width: 0; background: #0b0e13; border: 1px solid #263040;
+    color: #b9c3cf; padding: 5px 8px; border-radius: 5px; font: inherit; font-size: 11px;
+  }
+  button {
+    background: #1a2330; color: #b9c3cf; border: 1px solid #2a3546; border-radius: 5px;
+    padding: 5px 9px; font: inherit; font-size: 11px; cursor: pointer;
+  }
+  button:hover { border-color: #3b4a61; }
+  .meta { font-size: 11px; color: #7c8795; margin: 4px 0 14px; line-height: 1.6; }
+  .meta b { color: #c6cedb; font-weight: 500; }
+  h2 {
+    font-size: 11px; text-transform: uppercase; letter-spacing: .08em;
+    color: #68727f; margin: 16px 0 8px; font-weight: 600;
+  }
+  .joint { margin-bottom: 7px; }
+  .joint .row { display: flex; justify-content: space-between; font-size: 11px; margin-bottom: 3px; }
+  .joint .val { color: #f0b041; }
+  .bar { position: relative; height: 6px; background: #1a2029; border-radius: 3px; overflow: hidden; }
+  .bar .fill { position: absolute; top: 0; bottom: 0; background: linear-gradient(90deg, #2b6b8f, #46b3e0); border-radius: 3px; }
+  .bar .zero { position: absolute; top: -2px; bottom: -2px; width: 1px; background: #3c4759; }
+  table.pose { width: 100%; border-collapse: collapse; font-size: 11px; }
+  table.pose td { padding: 3px 0; color: #9aa5b3; }
+  table.pose td:last-child { text-align: right; color: #d7dce3; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+  .chip {
+    font-size: 10px; padding: 2px 7px; border-radius: 10px;
+    background: #1b2431; color: #93a1b3; border: 1px solid #273245;
+  }
+  .chip.ok { color: #63d494; border-color: #2b5541; }
+  .chip.warn { color: #f0b041; border-color: #5d4a24; }
+  .chip.bad { color: #ef6b6b; border-color: #5d2a2a; }
+</style>
+</head>
+<body>
+<div id="stage">
+  <canvas id="cv"></canvas>
+  <div id="hint">拖动旋转 · 滚轮缩放 · 双击复位 · 灰色虚线 = URDF 零位 · 品红箭头 = 各关节 + 轴（右手定则）</div>
+</div>
+<div id="panel">
+  <h1>PiPER-X 只读反馈</h1>
+  <div class="sub">arm-bridge /state · 不发送任何控制指令</div>
+
+  <div class="conn">
+    <span id="dot" class="dot"></span>
+    <input id="src" value="http://192.168.127.10:8766" spellcheck="false" />
+    <button id="apply">连接</button>
+  </div>
+  <div class="meta" id="meta">等待数据…</div>
+  <label style="display:flex;align-items:center;gap:6px;font-size:11px;color:#8b95a3;margin:-6px 0 10px;cursor:pointer">
+    <input type="checkbox" id="ghost" checked /> 显示 URDF 零位（灰色参考）
+  </label>
+
+  <h2>关节角度</h2>
+  <div id="joints"></div>
+
+  <h2>末端位姿（反馈）</h2>
+  <table class="pose" id="pose"></table>
+
+  <h2>状态</h2>
+  <div class="chips" id="chips"></div>
+</div>
+<script>
+"use strict";
+
+/* ---------- URDF 链（piper_x，全部 axis=z） ---------- */
+const JOINTS = [
+  { name: "J1", xyz: [0, 0, 0.123],   rpy: [0, 0, Math.PI] },
+  { name: "J2", xyz: [0, 0, 0],       rpy: [-Math.PI / 2, -3.005806, -Math.PI] },
+  { name: "J3", xyz: [0.28503, 0, 0], rpy: [0, 0, 2.8380798] },
+  { name: "J4", xyz: [0.27364, 0, 0], rpy: [0, 0, 0.0806342] },
+  { name: "J5", xyz: [0.07466, 0, 0], rpy: [-Math.PI / 2, Math.PI / 2, 0] },
+  { name: "J6", xyz: [0, -0.035, 0],  rpy: [Math.PI / 2, 0, 0] },
+];
+const LIMITS_DEG = [[-150, 150], [0, 180], [-170, 0], [-89, 89], [-89, 89], [-170, 170]];
+
+/* ---------- 4x4 矩阵（行主序） ---------- */
+const I4 = () => [1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1];
+function m4mul(a, b) {
+  const o = new Array(16);
+  for (let r = 0; r < 4; r++) for (let c = 0; c < 4; c++) {
+    let s = 0;
+    for (let k = 0; k < 4; k++) s += a[r * 4 + k] * b[k * 4 + c];
+    o[r * 4 + c] = s;
+  }
+  return o;
+}
+const m4trans = (x, y, z) => [1,0,0,x, 0,1,0,y, 0,0,1,z, 0,0,0,1];
+const m4rx = (a) => { const c = Math.cos(a), s = Math.sin(a); return [1,0,0,0, 0,c,-s,0, 0,s,c,0, 0,0,0,1]; };
+const m4ry = (a) => { const c = Math.cos(a), s = Math.sin(a); return [c,0,s,0, 0,1,0,0, -s,0,c,0, 0,0,0,1]; };
+const m4rz = (a) => { const c = Math.cos(a), s = Math.sin(a); return [c,-s,0,0, s,c,0,0, 0,0,1,0, 0,0,0,1]; };
+const m4rpy = (r, p, y) => m4mul(m4rz(y), m4mul(m4ry(p), m4rx(r)));
+const m4pos = (m) => [m[3], m[7], m[11]];
+function m4apply(m, v) {
+  return [m[0]*v[0] + m[1]*v[1] + m[2]*v[2] + m[3],
+          m[4]*v[0] + m[5]*v[1] + m[6]*v[2] + m[7],
+          m[8]*v[0] + m[9]*v[1] + m[10]*v[2] + m[11]];
+}
+
+/* ---------- 正运动学：返回关节点 + TCP ---------- */
+function fk(qDeg) {
+  const pts = [[0, 0, 0]];
+  const frames = [];
+  let T = I4();
+  for (let i = 0; i < JOINTS.length; i++) {
+    const j = JOINTS[i];
+    T = m4mul(T, m4trans(j.xyz[0], j.xyz[1], j.xyz[2]));
+    T = m4mul(T, m4rpy(j.rpy[0], j.rpy[1], j.rpy[2]));
+    T = m4mul(T, m4rz((qDeg[i] || 0) * Math.PI / 180));
+    pts.push(m4pos(T));
+    frames.push({ pos: m4pos(T), axis: [T[2], T[6], T[10]] });
+  }
+  const tip = m4apply(T, [0.06, 0, 0]);
+  const f1 = m4apply(T, [0.05, 0.02, 0]);
+  const f2 = m4apply(T, [0.05, -0.02, 0]);
+  const f1e = m4apply(T, [0.09, 0.02, 0]);
+  const f2e = m4apply(T, [0.09, -0.02, 0]);
+  return { pts, tip, fingers: [[f1, f1e], [f2, f2e]], frames };
+}
+
+/* ---------- 相机 ---------- */
+const cv = document.getElementById("cv");
+const ctx = cv.getContext("2d");
+let yaw = -0.95, pitch = 0.38, dist = 1.05;
+const target = [0, 0, 0.2];
+function resize() {
+  const dpr = window.devicePixelRatio || 1;
+  cv.width = cv.clientWidth * dpr;
+  cv.height = cv.clientHeight * dpr;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+}
+window.addEventListener("resize", resize);
+
+function makeCam() {
+  const cp = Math.cos(pitch), sp = Math.sin(pitch), cy = Math.cos(yaw), sy = Math.sin(yaw);
+  const pos = [target[0] + dist * cp * cy, target[1] + dist * cp * sy, target[2] + dist * sp];
+  const sub = (a, b) => [a[0]-b[0], a[1]-b[1], a[2]-b[2]];
+  const cross = (a, b) => [a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]];
+  const norm = (v) => { const l = Math.hypot(v[0], v[1], v[2]) || 1; return [v[0]/l, v[1]/l, v[2]/l]; };
+  const fwd = norm(sub(target, pos));
+  const right = norm(cross(fwd, [0, 0, 1]));
+  const up = norm(cross(right, fwd));
+  return { pos, fwd, right, up };
+}
+function project(p, cam) {
+  const d = [p[0]-cam.pos[0], p[1]-cam.pos[1], p[2]-cam.pos[2]];
+  const zc = d[0]*cam.fwd[0] + d[1]*cam.fwd[1] + d[2]*cam.fwd[2];
+  if (zc < 0.05) return null;
+  const xc = d[0]*cam.right[0] + d[1]*cam.right[1] + d[2]*cam.right[2];
+  const yc = d[0]*cam.up[0] + d[1]*cam.up[1] + d[2]*cam.up[2];
+  const f = 0.5 * cv.clientHeight / Math.tan(Math.PI / 8);
+  return { x: cv.clientWidth / 2 + f * xc / zc, y: cv.clientHeight / 2 - f * yc / zc, z: zc };
+}
+
+/* ---------- 绘制 ---------- */
+function line(a, b, cam, color, width) {
+  const pa = project(a, cam), pb = project(b, cam);
+  if (!pa || !pb) return;
+  ctx.strokeStyle = color; ctx.lineWidth = width || 1.5;
+  ctx.beginPath(); ctx.moveTo(pa.x, pa.y); ctx.lineTo(pb.x, pb.y); ctx.stroke();
+}
+function circle(p, cam, r, color) {
+  const pp = project(p, cam);
+  if (!pp) return;
+  const rr = Math.max(2.5, r * 180 / pp.z / 1.6);
+  ctx.fillStyle = color;
+  ctx.beginPath(); ctx.arc(pp.x, pp.y, rr, 0, Math.PI * 2); ctx.fill();
+}
+function drawGrid(cam) {
+  for (let i = -3; i <= 3; i++) {
+    const v = i * 0.15;
+    line([-0.45, v, 0], [0.45, v, 0], cam, "rgba(90,105,125,0.18)", 1);
+    line([v, -0.45, 0], [v, 0.45, 0], cam, "rgba(90,105,125,0.18)", 1);
+  }
+  line([0, 0, 0], [0.12, 0, 0], cam, "#a33", 1.5);
+  line([0, 0, 0], [0, 0.12, 0], cam, "#3a3", 1.5);
+  line([0, 0, 0], [0, 0, 0.12], cam, "#36a", 1.5);
+}
+
+let latest = null;
+let showGhost = true;
+
+function render() {
+  const w = cv.clientWidth, h = cv.clientHeight;
+  ctx.clearRect(0, 0, w, h);
+  const cam = makeCam();
+  drawGrid(cam);
+
+  // 官方 URDF 零点姿态（q=0）灰色参考
+  if (showGhost) {
+    const z = fk([0, 0, 0, 0, 0, 0]);
+    ctx.save();
+    ctx.setLineDash([5, 5]);
+    for (let i = 0; i < z.pts.length - 1; i++) line(z.pts[i], z.pts[i + 1], cam, "rgba(140,155,175,0.5)", 2);
+    for (let i = 1; i < z.pts.length; i++) circle(z.pts[i], cam, 0.010, "rgba(140,155,175,0.45)");
+    ctx.restore();
+  }
+
+  const q = latest && latest.ok ? latest.joints_deg : [0, 0, 0, 0, 0, 0];
+  const { pts, tip, fingers, frames } = fk(q);
+
+  // 底座
+  circle([0, 0, 0], cam, 0.02, "#5b6b80");
+  // 连杆
+  for (let i = 0; i < pts.length - 1; i++) {
+    line(pts[i], pts[i + 1], cam, i % 2 ? "#5aa7d6" : "#7fc4ea", 7);
+    line(pts[i], pts[i + 1], cam, "rgba(255,255,255,0.35)", 2);
+  }
+  // 关节
+  for (let i = 1; i < pts.length; i++) circle(pts[i], cam, 0.016, "#e8a33d");
+  // 夹爪
+  line(fingers[0][0], tip, cam, "#9ad0c8", 2);
+  line(fingers[1][0], tip, cam, "#9ad0c8", 2);
+  line(fingers[0][0], fingers[0][1], cam, "#c9efe9", 2.5);
+  line(fingers[1][0], fingers[1][1], cam, "#c9efe9", 2.5);
+  line(fingers[0][1], fingers[1][1], cam, "rgba(201,239,233,0.35)", 1);
+  circle(tip, cam, 0.012, "#3fe0c8");
+
+  // 各关节正方向：沿旋转轴画箭头（右手定则，从箭头指向看逆时针为正）
+  frames.forEach((f, i) => {
+    const L = 0.055;
+    const tipP = [f.pos[0] + f.axis[0] * L, f.pos[1] + f.axis[1] * L, f.pos[2] + f.axis[2] * L];
+    line(f.pos, tipP, cam, "#d94f7a", 2);
+    const pp = project(tipP, cam);
+    if (pp) {
+      ctx.fillStyle = "#e77b9d";
+      ctx.font = "11px ui-monospace, monospace";
+      ctx.fillText("+J" + (i + 1), pp.x + 4, pp.y - 4);
+    }
+  });
+  requestAnimationFrame(render);
+}
+resize();
+requestAnimationFrame(render);
+
+/* ---------- 交互 ---------- */
+let dragging = false, lastX = 0, lastY = 0;
+cv.addEventListener("pointerdown", (e) => { dragging = true; lastX = e.clientX; lastY = e.clientY; cv.setPointerCapture(e.pointerId); });
+cv.addEventListener("pointermove", (e) => {
+  if (!dragging) return;
+  yaw -= (e.clientX - lastX) * 0.01;
+  pitch = Math.max(-0.25, Math.min(1.35, pitch + (e.clientY - lastY) * 0.01));
+  lastX = e.clientX; lastY = e.clientY;
+});
+cv.addEventListener("pointerup", () => { dragging = false; });
+cv.addEventListener("wheel", (e) => {
+  e.preventDefault();
+  dist = Math.max(0.35, Math.min(3.0, dist * Math.exp(e.deltaY * 0.001)));
+}, { passive: false });
+cv.addEventListener("dblclick", () => { yaw = -0.95; pitch = 0.38; dist = 1.05; });
+
+/* ---------- 数据轮询 ---------- */
+const srcInput = document.getElementById("src");
+const saved = localStorage.getItem("armBridgeSrc");
+if (saved) srcInput.value = saved;
+let srcUrl = srcInput.value.replace(/\/+$/, "");
+let fails = 0, lastOk = 0;
+
+async function poll() {
+  try {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 900);
+    const res = await fetch(srcUrl + "/state", { signal: ctrl.signal, cache: "no-store" });
+    clearTimeout(timer);
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    latest = await res.json();
+    fails = 0; lastOk = Date.now();
+    updatePanel();
+  } catch (err) {
+    fails++;
+    if (fails >= 3) updatePanel();
+  } finally {
+    setTimeout(poll, 60);
+  }
+}
+function setDot(state) {
+  const dot = document.getElementById("dot");
+  dot.className = "dot" + (state === "on" ? " on" : state === "err" ? " err" : "");
+}
+function chip(text, cls) {
+  const span = document.createElement("span");
+  span.className = "chip " + (cls || "");
+  span.textContent = text;
+  return span;
+}
+function modeName(d) { return d.ctrl_mode_name || "?"; }
+
+function updatePanel() {
+  const meta = document.getElementById("meta");
+  const jointsEl = document.getElementById("joints");
+  const poseEl = document.getElementById("pose");
+  const chipsEl = document.getElementById("chips");
+  const d = latest;
+
+  if (!d || !d.ok) {
+    setDot("err");
+    meta.textContent = d && d.error ? "服务错误：" + d.error
+      : (fails >= 3 ? "连接失败，请确认板卡 bridge 已启动、URL 正确" : "等待数据…");
+    return;
+  }
+  setDot("on");
+  const age = ((Date.now() / 1000 - d.ts) * 1000).toFixed(0);
+  const latency = (Date.now() - lastOk).toFixed(0);
+  meta.innerHTML =
+    `CAN <b>${d.can}</b> · 数据龄 <b>${age} ms</b> · 轮询延迟 <b>${latency} ms</b><br>` +
+    `读取频率 <b>${d.hz ?? "?"} Hz</b> · 服务时间 <b>${new Date(d.ts * 1000).toLocaleTimeString()}</b>`;
+
+  jointsEl.innerHTML = "";
+  d.joints_deg.forEach((v, i) => {
+    const [lo, hi] = LIMITS_DEG[i];
+    const pct = Math.max(0, Math.min(100, ((v - lo) / (hi - lo)) * 100));
+    const zero = Math.max(0, Math.min(100, ((0 - lo) / (hi - lo)) * 100));
+    const div = document.createElement("div");
+    div.className = "joint";
+    div.innerHTML =
+      `<div class="row"><span>J${i + 1}</span><span class="val">${v.toFixed(2)}°</span></div>` +
+      `<div class="bar"><div class="fill" style="left:${pct}%;width:4px"></div>` +
+      `<div class="zero" style="left:${zero}%"></div></div>`;
+    jointsEl.appendChild(div);
+  });
+
+  const e = d.end_pose;
+  poseEl.innerHTML =
+    `<tr><td>X / Y / Z (mm)</td><td>${e.x_mm.toFixed(1)} / ${e.y_mm.toFixed(1)} / ${e.z_mm.toFixed(1)}</td></tr>` +
+    `<tr><td>RX / RY / RZ (°)</td><td>${e.rx_deg.toFixed(1)} / ${e.ry_deg.toFixed(1)} / ${e.rz_deg.toFixed(1)}</td></tr>` +
+    `<tr><td>夹爪行程 / 扭矩</td><td>${d.gripper.angle} / ${d.gripper.effort}</td></tr>`;
+
+  chipsEl.innerHTML = "";
+  const mode = d.ctrl_mode_name;
+  chipsEl.appendChild(chip("模式 " + mode, mode === "CAN_CTRL" ? "ok" : mode === "TEACHING_MODE" ? "warn" : ""));
+  chipsEl.appendChild(chip("状态 " + d.arm_status_name, d.arm_status === 0 ? "ok" : "bad"));
+  const en = (d.enabled || []).filter(Boolean).length;
+  chipsEl.appendChild(chip(`使能 ${en}/6`, en === 6 ? "ok" : "warn"));
+  if (d.err_code) chipsEl.appendChild(chip("错误码 " + d.err_code, "bad"));
+}
+
+document.getElementById("apply").addEventListener("click", () => {  srcUrl = srcInput.value.trim().replace(/\/+$/, "");
+  localStorage.setItem("armBridgeSrc", srcInput.value.trim());
+  latest = null; fails = 0;
+  updatePanel();
+});
+srcInput.addEventListener("keydown", (e) => { if (e.key === "Enter") document.getElementById("apply").click(); });
+
+poll();
+</script>
+</body>
+</html>

@@ -1,0 +1,14 @@
+[Unit]
+Description=Bring up PiPER USB-CAN (gs_usb) at 1 Mbps
+After=network.target
+# 允许脚本在 USB 设备稍后才枚举时多等一会
+StartLimitIntervalSec=60
+StartLimitBurst=10
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/can_up.sh
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

@@ -1,7 +1,8 @@
 # HotpotOS 实机 GlobalPlanner 参数配置（按现场示教更新）
 # 单位：米 (m) / 弧度 (rad) / 四元数 xyzw
 
-pot_tag_id: 5
+# 当前工位锅沿是 tag25h9 ID 2。下方观测关节角和偏移仍需现场示教。
+pot_tag_id: 2
 # 按现场读到的菜品标签填写，也可用 --food-tag-id 指定
 food_tag_ids: []
 

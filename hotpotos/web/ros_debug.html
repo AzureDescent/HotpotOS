@@ -1,0 +1,383 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>涮搭子 · 实机调试</title>
+<style>
+  :root { color-scheme: dark; --bg:#111419; --panel:#191e26; --line:#2e3744; --text:#e9edf2; --muted:#a8b3c1; --green:#77d9b3; --red:#ffa49c; --amber:#f5cf83; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:15px/1.55 system-ui,sans-serif; }
+  main { max-width:1120px; margin:auto; padding:26px 22px 44px; }
+  header,.bar { display:flex; justify-content:space-between; align-items:center; gap:14px; flex-wrap:wrap; }
+  h1,h2,p { margin:0; }
+  h1 { font-size:27px; letter-spacing:.02em; }
+  h2 { font-size:16px; }
+  .grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; margin:12px 0; }
+  section,.notice { border:1px solid var(--line); background:var(--panel); border-radius:10px; padding:13px 16px; }
+  .notice { margin-top:18px; }
+  .controls { display:flex; align-items:center; flex-wrap:wrap; gap:9px; }
+  button,select,a { font:inherit; color:var(--text); }
+  button,select { border:1px solid var(--line); background:var(--panel); padding:5px 10px; border-radius:6px; }
+  button { cursor:pointer; }
+  a { color:var(--green); }
+  .health,.muted { color:var(--muted); }
+  .ok { color:var(--green); }
+  .bad,.ERROR,.FATAL { color:var(--red); }
+  .warn,.WARN { color:var(--amber); }
+  .readings { display:grid; grid-template-columns:110px 1fr; gap:4px 8px; margin:8px 0 0; }
+  dt { color:var(--muted); } dd { margin:0; overflow-wrap:anywhere; }
+  .actions { grid-column:1 / -1; }
+  .model { margin:12px 0; }
+  .modelCanvas { position:relative; height:310px; margin-top:8px; }
+  .modelCanvas canvas { position:absolute; inset:0; width:100%; height:100%; touch-action:none; }
+  #meshCanvas { pointer-events:none; }
+  .modelNote { color:var(--muted); font-size:13px; }
+  .preview { margin-top:12px; padding:10px 12px; border:1px solid var(--line); border-radius:8px; }
+  .preview input { flex:1; min-width:100px; accent-color:#5ee1c7; }
+  .jointTable { width:100%; margin-top:10px; border-collapse:collapse; font-variant-numeric:tabular-nums; }
+  .jointTable th,.jointTable td { border-top:1px solid var(--line); padding:4px 7px; text-align:right; }
+  .jointTable th:first-child,.jointTable td:first-child { text-align:left; }
+  .actionRow { display:grid; grid-template-columns:130px 84px minmax(0,1fr); gap:10px; border-top:1px solid var(--line); padding:7px 0; }
+  .actionRow:first-child { margin-top:8px; }
+  .events { padding-left:0; padding-right:0; }
+  .events .bar { padding:0 16px; }
+  .event { display:grid; grid-template-columns:144px minmax(130px,210px) minmax(0,1fr); gap:10px; border-top:1px solid var(--line); padding:7px 16px; }
+  .event span { overflow-wrap:anywhere; }
+  .event time { font-variant-numeric:tabular-nums; color:var(--muted); }
+  #timeline { max-height:480px; overflow:auto; margin-top:10px; }
+  @media(max-width:660px) {
+    .grid { grid-template-columns:1fr; }
+    .modelCanvas { height:250px; }
+    .event { grid-template-columns:144px 1fr; }
+    .event span:last-child { grid-column:1/-1; }
+    .actionRow { grid-template-columns:1fr 78px; }
+    .actionRow span:last-child { grid-column:1/-1; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>实机调试</h1>
+    <div class="controls"><span id="health" class="health">连接中…</span><a id="vision" target="_blank" rel="noopener" hidden>相机画面</a><button id="pause" type="button">暂停刷新</button></div>
+  </header>
+  <p id="notice" class="notice muted">正在等待机器人状态</p>
+  <section class="model">
+    <div class="bar"><h2>机械臂视图</h2><div class="controls"><button id="top" type="button">俯视</button><button id="reset" type="button">复位视角</button></div></div>
+    <div id="hoverPreview" class="preview" hidden>
+      <div class="controls">
+        <button id="playHover" type="button">播放悬停轨迹</button>
+        <input id="hoverFrame" type="range" min="0" value="0" aria-label="悬停轨迹进度">
+        <button id="showLive" type="button">回到实机</button>
+      </div>
+      <p id="hoverNote" class="modelNote"></p>
+    </div>
+    <div class="modelCanvas">
+      <canvas id="meshCanvas" aria-hidden="true"></canvas>
+      <canvas id="model" aria-label="基座系中的机械臂实时姿态、最近规划终点和下发目标"></canvas>
+    </div>
+    <p id="modelNote" class="modelNote"></p>
+    <p id="planNote" class="modelNote"></p>
+    <table class="jointTable">
+      <thead><tr><th>关节</th><th>当前</th><th>计划起点</th><th>计划终点</th><th>实测终点</th><th>模型限位</th></tr></thead>
+      <tbody id="jointTable"></tbody>
+    </table>
+  </section>
+  <div class="grid">
+    <section><h2>机械臂与夹爪</h2><dl id="arm" class="readings"></dl></section>
+    <section><h2>相机与 AprilTag</h2><dl id="camera" class="readings"></dl></section>
+    <section class="actions"><h2>最近一次 Action</h2><div id="actions"></div></section>
+  </div>
+  <section class="events">
+    <div class="bar">
+      <h2>时间线 <small class="muted">北京时间</small></h2>
+      <label>筛选 <select id="filter"><option value="all">全部</option><option value="errors">告警与错误</option><option value="motion">规划与执行</option><option value="vision">视觉</option></select></label>
+    </div>
+    <div id="timeline"></div>
+  </section>
+</main>
+<script src="/urdf.js"></script>
+<script>
+  const el = id => document.getElementById(id);
+  let latest, paused = false;
+  const timeFormat = new Intl.DateTimeFormat('zh-CN', {
+    timeZone:'Asia/Shanghai',month:'2-digit',day:'2-digit',hour:'2-digit',
+    minute:'2-digit',second:'2-digit',fractionalSecondDigits:3,hourCycle:'h23',
+  });
+  const stamp = seconds => timeFormat.format(new Date(seconds * 1000));
+  const fmt = (value, unit) => Number.isFinite(value) ? value.toFixed(1) + unit : '—';
+  const age = value => value ? value.age.toFixed(1) + ' s 前' : '未收到';
+  const node = (tag, text, cls = '') => {
+    const item = document.createElement(tag);
+    item.textContent = text;
+    item.className = cls;
+    return item;
+  };
+  function rows(id, fields) {
+    el(id).replaceChildren(...fields.flatMap(([key, value]) => [node('dt', key), node('dd', value)]));
+  }
+  const canvas = el('model'), ctx = canvas.getContext('2d');
+  let urdf = null, meshStatus = null;
+  let hover = null, previewIndex = null, playing = 0;
+  try { urdf = window.createUrdfView(el('meshCanvas')); } catch (_) { /* draw TF skeleton */ }
+  let yaw = .42, tilt = .58, zoom = 1, drag = null;
+  function drawModel(samples = {}) {
+    const w = canvas.clientWidth, h = canvas.clientHeight, scale = window.devicePixelRatio || 1;
+    if (!w || !h) return;
+    if (canvas.width !== Math.floor(w * scale) || canvas.height !== Math.floor(h * scale)) {
+      canvas.width = Math.floor(w * scale);
+      canvas.height = Math.floor(h * scale);
+    }
+    ctx.setTransform(scale, 0, 0, scale, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+    const pixel = Math.min(w / 1120, h / 900) * zoom;
+    const preview = previewIndex === null ? null : hover?.frames[previewIndex];
+    const liveFrames = samples.model?.age <= 1 ? samples.model.frames : null;
+    const shownFrames = preview?.frames ?? liveFrames;
+    meshStatus = urdf?.draw(shownFrames, w,h,scale,pixel,yaw,tilt);
+    function project([x,y,z]) {
+      const side = x * Math.cos(yaw) - y * Math.sin(yaw);
+      const forward = x * Math.sin(yaw) + y * Math.cos(yaw);
+      return [w/2 + pixel*side, h*.67 + pixel*(forward*Math.sin(tilt) - z*Math.cos(tilt))];
+    }
+    function line(points, color, width, dash = []) {
+      ctx.beginPath();
+      for (let i = 0; i < points.length; i++) {
+        const [x,y] = project(points[i]);
+        if (i === 0) ctx.moveTo(x,y);
+        else ctx.lineTo(x,y);
+      }
+      ctx.lineWidth = width;
+      ctx.lineCap = 'round';
+      ctx.strokeStyle = color;
+      ctx.setLineDash(dash);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+    function mark(point,color,label = '',radius = 4,labelY = -5) {
+      const [x,y] = project(point);
+      ctx.fillStyle = color;
+      ctx.beginPath(); ctx.arc(x,y,radius,0,Math.PI*2); ctx.fill();
+      if (label) {
+        ctx.font = '12px system-ui';
+        ctx.fillText(label,x+8,y+labelY);
+      }
+    }
+    for (let v = -500; v <= 500; v+=100) {
+      line([[-500,v,0],[500,v,0]],'#2e3744',1);
+      line([[v,-500,0],[v,500,0]],'#2e3744',1);
+    }
+    for (const [p,color,label] of [[[160,0,0],'#f79183','X'],[[0,160,0],'#77d9b3','Y'],[[0,0,160],'#89bdf4','Z']]) {
+      line([[0,0,0],p],color,2); mark(p,color,label,2);
+    }
+    const pointMm = frame => frame.slice(0,3).map(value => value*1000);
+    if (hover) {
+      line(hover.frames.map(frame => pointMm(frame.frames.tcp_link)), '#5ee1c7', 3);
+      mark(hover.target_mm, '#ff9e98','本次悬停目标', 5, 15);
+    }
+    const planned = samples.planned_model;
+    if (!hover && planned?.points && planned.goal === samples.plan?.goal) {
+      line(planned.points,'#e8b36c',3,[6,4]);
+      mark(planned.points.at(-1),'#e8b36c','规划终点',5);
+    }
+    const model = samples.model;
+    if (preview) {
+      const links = ['base_link','link1','link2','link3','link4','link5','link6','tcp_link'];
+      if (!meshStatus?.loaded) line(links.map(link => pointMm(preview.frames[link])), '#5ee1c7', 6);
+      mark(pointMm(preview.frames.tcp_link),'#5ee1c7','回放 TCP',5);
+    } else if (model?.points) {
+      const color = model.age > 1 ? '#788392' : '#79c4f4';
+      if (!meshStatus?.loaded || model.age > 1) {
+        line(model.points,color,6);
+        for (const joint of model.points.slice(1,-1)) mark(joint,'#e9edf2','',3);
+      }
+      mark(model.points.at(-1),color,'当前 TCP',5);
+    }
+    if (!hover) {
+      for (const [index,point] of (samples.targets?.xyz ?? []).entries()) {
+        mark(point,'#ff9e98','下发点 ' + (index+1),4,15);
+      }
+    }
+  }
+  canvas.onpointerdown = event => {
+    drag = [event.clientX,event.clientY];
+    canvas.setPointerCapture(event.pointerId);
+  };
+  canvas.onpointermove = event => {
+    if (!drag) return;
+    yaw += (event.clientX-drag[0])*.012;
+    tilt = Math.max(-.38,Math.min(1.57,tilt+(event.clientY-drag[1])*.012));
+    drag = [event.clientX,event.clientY];
+    drawModel(latest?.samples);
+  };
+  canvas.onpointerup = canvas.onpointercancel = () => { drag = null; };
+  canvas.addEventListener('wheel', event => {
+    event.preventDefault(); zoom = Math.max(.65,Math.min(2.8,zoom*Math.exp(-event.deltaY*.001)));
+    drawModel(latest?.samples);
+  }, {passive:false});
+  el('top').onclick = () => { yaw=0; tilt=Math.PI/2; drawModel(latest?.samples); };
+  el('reset').onclick = () => { yaw=.42; tilt=.58; zoom=1; drawModel(latest?.samples); };
+  new ResizeObserver(() => drawModel(latest?.samples)).observe(canvas);
+
+  function showPreviewFrame(index) {
+    previewIndex = index;
+    if (index !== null) el('hoverFrame').value = String(index);
+    const time = index === null ? '显示当前实机姿态' : hover.frames[index].time.toFixed(2) + ' s · 轨迹回放';
+    el('hoverNote').textContent = hover.name + ' · ' + hover.point_count + ' 个规划点 · ' + time;
+    drawModel(latest?.samples);
+  }
+  function stopPlayback() {
+    cancelAnimationFrame(playing);
+    playing = 0;
+    el('playHover').textContent = '播放悬停轨迹';
+  }
+  el('playHover').onclick = () => {
+    if (!hover) return;
+    if (playing) { stopPlayback(); return; }
+    const start = performance.now();
+    el('playHover').textContent = '暂停回放';
+    function advance(now) {
+      const second = (now-start)/1000;
+      const next = hover.frames.findIndex(frame => frame.time > second);
+      showPreviewFrame(next < 0 ? hover.frames.length-1 : Math.max(0,next-1));
+      if (next < 0) stopPlayback();
+      else playing = requestAnimationFrame(advance);
+    }
+    playing = requestAnimationFrame(advance);
+  };
+  el('hoverFrame').oninput = event => {
+    stopPlayback();
+    if (hover) showPreviewFrame(Number(event.target.value));
+  };
+  el('showLive').onclick = () => {
+    stopPlayback();
+    if (hover) showPreviewFrame(null);
+  };
+  fetch('/hover', {cache:'no-store'}).then(response => response.ok ? response.json() : null).then(data => {
+    if (!data?.frames?.length) return;
+    hover = data;
+    el('hoverFrame').max = String(data.frames.length-1);
+    el('hoverPreview').hidden = false;
+    showPreviewFrame(null);
+  }).catch(() => {});
+
+  function jointRows(samples) {
+    const {arm,limits,plan,model,targets} = samples;
+    const mesh = meshStatus?.total
+      ? 'URDF 网格 ' + meshStatus.loaded + '/' + meshStatus.total
+        + (meshStatus.failed ? ' · 个别网格读取失败' : '')
+      : latest?.meshes.length ? 'URDF 网格视图不可用 · 显示 TF 骨架' : 'TF 骨架';
+    const legend = hover ? '绿色：本次悬停 TCP 轨迹 · 红点：本次悬停目标'
+      : '蓝色：实机姿态 · 橙色虚线：最近规划终点 · 红点：最近下发目标';
+    el('modelNote').textContent = mesh + ' · ' + legend + ' · '
+      + (model?.age <= 1 ? 'TF ' + age(model) : 'TF 等待中或已过期')
+      + (targets?.stamp ? ' · 下发时间 ' + stamp(targets.stamp) : '');
+    el('planNote').textContent = plan?.points
+      ? (plan.retained ? '已保存的历史规划 · ' : '') + plan.points + ' 个规划点 · ' + plan.duration.toFixed(2) + ' s · '
+        + (plan.executed ? plan.executed + ' 个实测轨迹点' : 'MoveIt 未返回实测轨迹')
+      : plan ? '本次规划返回 0 个轨迹点' : '等待 MoveIt 结果';
+    el('jointTable').replaceChildren(...Array.from({length:6},(_,i) => {
+      const key = 'joint' + (i+1);
+      const bound = limits?.by_joint?.[key], now = arm?.joints_deg?.[i], start = plan?.start?.[key];
+      const outside = value => bound && (value < bound[0]-.01 || value > bound[1]+.01);
+      const row = node('tr','');
+      row.append(node('td','J'+(i+1)), node('td',fmt(now,'°'),outside(now) ? 'bad' : ''),
+        node('td',fmt(start,'°'),outside(start) ? 'bad' : ''), node('td',fmt(plan?.end?.[key],'°')),
+        node('td',fmt(plan?.actual_end?.[key],'°')), node('td',bound ? bound.join(' 至 ')+'°' : '—'));
+      return row;
+    }));
+  }
+  function render(data) {
+    const {arm, flange, camera, depth, detector} = data.samples;
+    const alarms = [];
+    if (!arm || arm.age > 2) alarms.push('机械臂反馈未到或已断开');
+    else {
+      if (arm.estop) alarms.push('急停已触发');
+      if (arm.ctrl_mode !== 1) alarms.push('当前模式：' + arm.mode_text);
+      if (arm.arm_status !== 0 && !(arm.arm_status === 1 && arm.estop)) {
+        alarms.push('机械臂：' + arm.status_text);
+      }
+      if (arm.enabled?.some(value => !value)) alarms.push('轴使能未齐');
+    }
+    el('notice').textContent = alarms.join(' · ') || '机械臂反馈正常';
+    el('notice').className = 'notice ' + (alarms.length ? 'bad' : 'ok');
+    urdf?.load(data.meshes);
+    drawModel(data.samples);
+    jointRows(data.samples);
+    rows('arm', [
+      ['反馈', age(arm)],
+      ['运行状态', arm ? (arm.busy ? '运动中' : '空闲') + ' · ' + arm.status_text : '—'],
+      ['控制模式', arm?.mode_text ?? '—'],
+      ['轴使能', arm?.enabled ? arm.enabled.filter(Boolean).length + ' / ' + arm.enabled.length : '—'],
+      ['开口实测', fmt(arm?.gripper_mm, ' mm')],
+      ['关节角 °', arm?.joints_deg?.join(' / ') ?? '—'],
+      ['法兰 XYZ mm', flange ? flange.xyz.join(' / ') + ' · ' + flange.frame : '—'],
+    ]);
+    rows('camera', [
+      ['彩色流', camera ? camera.width + ' × ' + camera.height + ' · ' + age(camera) : '未收到'],
+      ['彩色帧', camera?.frame ?? '—'],
+      ['深度帧', depth ? depth.frame + ' · ' + age(depth) : '未收到'],
+      ['检测帧', detector ? detector.count + ' 个标签 · ' + age(detector) : '未收到'],
+      ...data.tags.sort((a,b) => a.id - b.id).map(tag => [
+        'Tag ' + tag.id, tag.xyz.join(' / ') + ' mm 光学系 · ' + age(tag) + (tag.ambiguous ? ' · 位姿有歧义' : ''),
+      ]),
+    ]);
+    el('actions').replaceChildren(...Object.entries(data.actions).map(([label, action]) => {
+      const row = node('div', '', 'actionRow');
+      const color = action?.code === 4 ? 'ok' : action?.code === 6 ? 'bad' : 'muted';
+      row.append(node('span', label), node('span', action?.status ?? '未观察到', color),
+        node('span', action ? [stamp(action.stamp), action.goal, action.result].filter(Boolean).join(' · ') : '—'));
+      return row;
+    }));
+    const vision = el('vision');
+    if (data.vision_url) {
+      vision.href = data.vision_url;
+      vision.hidden = false;
+    }
+    renderEvents(data.events);
+  }
+  function renderEvents(events) {
+    const filter = el('filter').value;
+    const selected = events.filter(event => {
+      if (filter === 'errors') return ['WARN','ERROR','FATAL'].includes(event.level);
+      if (filter === 'vision') return event.source.startsWith('detector');
+      if (filter === 'motion') return !event.source.startsWith('detector');
+      return true;
+    });
+    const list = el('timeline');
+    const top = list.scrollTop;
+    list.replaceChildren(...selected.map(event => {
+      const row = node('div', '', 'event');
+      row.append(node('time', stamp(event.time)), node('span', event.source, 'muted'), node('span', event.message, event.level));
+      return row;
+    }));
+    if (!selected.length) list.append(node('div', '暂无符合条件的事件', 'event muted'));
+    list.scrollTop = top;
+  }
+  async function poll() {
+    if (!paused) {
+      try {
+        const response = await fetch('/api', {cache:'no-store', signal:AbortSignal.timeout(3500)});
+        if (!response.ok) throw new Error('HTTP ' + response.status);
+        latest = await response.json();
+        render(latest);
+        el('health').textContent = '在线 · 只读';
+        el('health').className = 'ok';
+      } catch (_) {
+        el('health').textContent = '连接断开 · 显示上次数据';
+        el('health').className = 'bad';
+      }
+    }
+    setTimeout(poll, 650);
+  }
+  el('pause').onclick = () => {
+    paused = !paused;
+    el('pause').textContent = paused ? '继续刷新' : '暂停刷新';
+    if (paused) el('health').textContent = '已暂停';
+  };
+  el('filter').onchange = () => { if (latest) renderEvents(latest.events); };
+  poll();
+</script>
+</body>
+</html>

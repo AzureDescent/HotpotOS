@@ -95,7 +95,7 @@ def _quaternion_product(a: Quaternion, b: Quaternion) -> Quaternion:
     )
 
 
-def _compose(base_tag: Pose, tag_target: Pose) -> Pose:
+def compose_poses(base_tag: Pose, tag_target: Pose) -> Pose:
     rotation = base_tag.orientation_xyzw
     qx, qy, qz, qw = rotation
     x, y, z = tag_target.position_m
@@ -154,8 +154,8 @@ class GlobalPlanner:
             self.control.go_home(**move)
 
             enter("MOVE_TO_FOOD")
-            grasp = _compose(food, cfg.tag_to_grasp)
-            release = _compose(pot, cfg.tag_to_release)
+            grasp = compose_poses(food, cfg.tag_to_grasp)
+            release = compose_poses(pot, cfg.tag_to_release)
             height = max(grasp.position_m[2], release.position_m[2]) + cfg.clearance_m
             above_food = _at_height(grasp, height)
             above_pot = _at_height(release, height)
