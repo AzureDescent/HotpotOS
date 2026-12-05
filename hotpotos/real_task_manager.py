@@ -72,16 +72,54 @@ def main() -> int:
         parser.exit(1, f"请先加载 ROS 2 Humble 和 HotPotter 工作区：{error}\n")
 
     def create_manager(node, emit):
+        detector = RosDetectorAdapter(node)
         control = RosControlAdapter(node, **adapter_opts)
-        planner = GlobalPlanner(
-            cfg,
-            RosDetectorAdapter(node),
-            control,
-            clock_sec=lambda: node.get_clock().now().nanoseconds * 1e-9,
-        )
+        cli_tags = args.food_tag_id
+
+        def reload_config():
+            fresh_cfg, fresh_opts, fresh_tags = _load_config(args.config)
+            control._gripper_open_m = fresh_opts["gripper_open_m"]
+            control._gripper_closed_m = fresh_opts["gripper_closed_m"]
+            control._gripper_effort = fresh_opts["gripper_effort"]
+            control._default_settle_sec = fresh_opts["default_settle_sec"]
+            eff_tags = cli_tags if cli_tags is not None else fresh_tags
+            return fresh_cfg, eff_tags
+
+        def run_hot_reload(food_tag_id, on_progress):
+            try:
+                fresh_cfg, _ = reload_config()
+                node.get_logger().info(
+                    f"已热重载配置 {args.config} | pot_tag={fresh_cfg.pot_tag_id} "
+                    f"clearance={fresh_cfg.clearance_m}m speed={fresh_cfg.speed_ratio} "
+                    f"release={fresh_cfg.tag_to_release.position_m}"
+                )
+            except Exception as exc:
+                node.get_logger().warning(f"热重载配置失败，回退旧配置：{exc}")
+                fresh_cfg = cfg
+            planner = GlobalPlanner(
+                fresh_cfg,
+                detector,
+                control,
+                clock_sec=lambda: node.get_clock().now().nanoseconds * 1e-9,
+            )
+            return planner.run(food_tag_id, on_progress)
+
         manager = TaskManager(
-            tags, planner.run, emit, state_db=args.state_db, ack_recovery=args.ack_recovery
+            tags, run_hot_reload, emit, state_db=args.state_db, ack_recovery=args.ack_recovery
         )
+        orig_submit = manager.submit
+
+        def submit_hot_reload(payload):
+            try:
+                fresh_cfg, eff_tags = reload_config()
+                if eff_tags and all(type(t) is int and t >= 0 and t != fresh_cfg.pot_tag_id for t in eff_tags):
+                    with manager._lock:
+                        manager._food_tag_ids = frozenset(eff_tags)
+            except Exception as exc:
+                node.get_logger().warning(f"接单前热重载 food_tag_ids 失败：{exc}")
+            return orig_submit(payload)
+
+        manager.submit = submit_hot_reload
         orig_close = manager.close
 
         def close_with_stop():
