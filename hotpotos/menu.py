@@ -19,15 +19,22 @@ def parse_menu(items):
     if not isinstance(items, (list, tuple)) or not 1 <= len(items) <= MAX_PLAN_ITEMS:
         raise ValueError("menu requires 1–12 entries")
     menu = {}
+    seen_names = set()
     for item in items:
         if not isinstance(item, dict) or item.keys() != {"food_tag_id", "name", "cook_seconds"}:
             raise ValueError("menu entries require food_tag_id, name and cook_seconds")
         tag, name, seconds = item["food_tag_id"], item["name"], item["cook_seconds"]
         if type(tag) is not int or tag < 0 or tag in menu:
             raise ValueError("each menu entry needs a distinct nonnegative food_tag_id")
-        if not isinstance(name, str) or not 1 <= len(name.strip()) <= 24 or not _valid_seconds(seconds):
+        if not isinstance(name, str):
             raise ValueError("menu entries need a name and 1–3600 cook seconds")
-        menu[tag] = {**item, "name": name.strip()}
+        clean_name = name.strip()
+        if not 1 <= len(clean_name) <= 24 or not _valid_seconds(seconds):
+            raise ValueError("menu entries need a name and 1–3600 cook seconds")
+        if clean_name in seen_names:
+            raise ValueError("each menu entry needs a distinct dish name")
+        seen_names.add(clean_name)
+        menu[tag] = {**item, "name": clean_name}
     return menu
 
 

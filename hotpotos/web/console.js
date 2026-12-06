@@ -8,6 +8,14 @@ const error = byId("error");
 const menuItems = byId("menu-items");
 const planDraft = byId("plan-draft");
 const planLive = byId("plan-live");
+const toggleMenuConfig = byId("toggle-menu-config");
+const menuConfigPanel = byId("menu-config-panel");
+const menuConfigRows = byId("menu-config-rows");
+const menuConfigMsg = byId("menu-config-msg");
+const menuPotNote = byId("menu-pot-note");
+const addMenuRowBtn = byId("add-menu-row");
+const resetMenuConfigBtn = byId("reset-menu-config");
+const saveMenuConfigBtn = byId("save-menu-config");
 
 const ingredients = new Map();
 const menuButtons = new Map();
@@ -35,6 +43,8 @@ let connected = false;
 let sending = false;
 let pendingPlan = null;
 let menuLoaded = false;
+let potTagId = null;
+let savingMenu = false;
 let renderedPlan;
 let revision = 0;
 
@@ -114,7 +124,9 @@ function planRow(item, index) {
   const row = element("li", "plan-row");
   const body = element("div", "plan-row-body");
   const side = element("div", "plan-row-side");
-  body.append(element("strong", "", foodName(item.food_tag_id)));
+  const title = element("strong", "", foodName(item.food_tag_id));
+  title.append(element("span", "plan-tag-badge", `Tag ${item.food_tag_id}`));
+  body.append(title);
   row.append(element("span", "plan-index", String(index + 1).padStart(2, "0")), body, side);
   return {row, body, side};
 }
@@ -242,14 +254,103 @@ function emitState() {
   }));
 }
 
+function setMenuConfigMsg(text, kind = "") {
+  if (!menuConfigMsg) return;
+  menuConfigMsg.className = `hint${kind ? " " + kind : ""}`;
+  show(menuConfigMsg, text);
+}
+
+function nextFreeTagId(usedTags) {
+  let candidate = 3;
+  while (usedTags.has(candidate) || candidate === potTagId) candidate += 1;
+  return candidate;
+}
+
+function appendMenuConfigRow(item) {
+  const row = element("div", "menu-config-row");
+  const nameInput = element("input");
+  nameInput.type = "text";
+  nameInput.maxLength = 24;
+  nameInput.placeholder = "如：肥牛卷";
+  nameInput.value = item.name ?? "";
+  nameInput.setAttribute("aria-label", "菜品名称");
+
+  const tagInput = element("input");
+  tagInput.type = "number";
+  tagInput.min = "0";
+  tagInput.step = "1";
+  tagInput.value = Number.isInteger(item.food_tag_id) ? item.food_tag_id : "";
+  tagInput.setAttribute("aria-label", "Tag ID");
+
+  const secInput = element("input");
+  secInput.type = "number";
+  secInput.min = "1";
+  secInput.max = "3600";
+  secInput.step = "1";
+  secInput.value = Number.isInteger(item.cook_seconds) ? item.cook_seconds : 20;
+  secInput.setAttribute("aria-label", "默认秒数");
+
+  const delBtn = element("button", "secondary", "删");
+  delBtn.type = "button";
+  delBtn.addEventListener("click", () => {
+    if (menuConfigRows.children.length <= 1) return;
+    row.remove();
+    updateMenuRowButtons();
+  });
+
+  row.append(nameInput, tagInput, secInput, delBtn);
+  menuConfigRows.append(row);
+  updateMenuRowButtons();
+}
+
+function updateMenuRowButtons() {
+  if (!menuConfigRows) return;
+  const rows = Array.from(menuConfigRows.children);
+  for (const row of rows) {
+    const del = row.querySelector("button");
+    if (del) del.disabled = rows.length <= 1 || savingMenu;
+  }
+  if (addMenuRowBtn) addMenuRowBtn.disabled = rows.length >= 12 || savingMenu;
+  if (saveMenuConfigBtn) saveMenuConfigBtn.disabled = savingMenu;
+}
+
+function renderMenuConfigRows() {
+  if (!menuConfigRows) return;
+  menuConfigRows.replaceChildren();
+  for (const item of ingredients.values()) {
+    appendMenuConfigRow(item);
+  }
+  if (menuPotNote) {
+    menuPotNote.textContent = potTagId !== null
+      ? `锅基准标签：Tag ${potTagId}（菜品不能占用）`
+      : "每个菜品需对应唯一的 Tag ID";
+  }
+}
+
 async function loadMenu() {
   const response = await fetch("/api/ingredients", {signal: AbortSignal.timeout(5000)});
   if (!response.ok) throw new Error("menu unavailable");
-  for (const item of await response.json()) {
+  const list = await response.json();
+
+  try {
+    const cfgResp = await fetch("/api/menu/config", {signal: AbortSignal.timeout(3000)});
+    if (cfgResp.ok) {
+      const cfg = await cfgResp.json();
+      potTagId = Number.isInteger(cfg.pot_tag_id) ? cfg.pot_tag_id : null;
+    }
+  } catch {
+    // Optional metadata endpoint.
+  }
+
+  ingredients.clear();
+  menuButtons.clear();
+  menuItems.replaceChildren();
+
+  for (const item of list) {
     ingredients.set(item.food_tag_id, item);
     const card = element("button", "dish-card");
     card.type = "button";
-    card.setAttribute("aria-label", item.name);
+    card.setAttribute("aria-label", `${item.name} Tag ${item.food_tag_id}`);
     const symbol = dishIcons.get(item.name) ?? (/牛|肉|羊|猪/.test(item.name) ? "🥩" :
       /菇|菌/.test(item.name) ? "🍄" : /菜|笋/.test(item.name) ? "🥬" : "🍲");
     const art = element("span", "dish-art", symbol);
@@ -257,7 +358,10 @@ async function loadMenu() {
     art.setAttribute("aria-hidden", "true");
     add.setAttribute("aria-hidden", "true");
     const copy = element("span", "dish-copy");
-    copy.append(element("strong", "", item.name), element("small", "", `默认 ${formatTime(item.cook_seconds)}`));
+    copy.append(
+      element("strong", "", item.name),
+      element("small", "", `Tag ${item.food_tag_id} · 默认 ${formatTime(item.cook_seconds)}`),
+    );
     card.append(art, copy, add);
     card.addEventListener("click", () => {
       const index = draft.findIndex(entry => entry.food_tag_id === item.food_tag_id);
@@ -273,6 +377,12 @@ async function loadMenu() {
   show(byId("menu-message"), "");
   show(byId("menu-count"), `${ingredients.size} 道食材`);
   menuLoaded = true;
+  renderedPlan = "";
+  for (let i = draft.length - 1; i >= 0; i -= 1) {
+    if (!ingredients.has(draft[i].food_tag_id)) draft.splice(i, 1);
+  }
+  renderMenuConfigRows();
+  renderDraft();
 }
 
 function applyView(result) {
@@ -373,5 +483,111 @@ cancelPending.addEventListener("click", () => {
     send("/api/plan/cancel", {plan_id: state.plan.plan_id});
   }
 });
+
+if (toggleMenuConfig && menuConfigPanel) {
+  toggleMenuConfig.addEventListener("click", () => {
+    const opening = menuConfigPanel.hidden;
+    menuConfigPanel.hidden = !opening;
+    toggleMenuConfig.setAttribute("aria-expanded", String(opening));
+    if (opening) {
+      setMenuConfigMsg("");
+      renderMenuConfigRows();
+    }
+  });
+}
+
+if (addMenuRowBtn) {
+  addMenuRowBtn.addEventListener("click", () => {
+    if (menuConfigRows.children.length >= 12) return;
+    const used = new Set();
+    for (const row of menuConfigRows.children) {
+      const tag = row.querySelectorAll("input")[1]?.valueAsNumber;
+      if (Number.isInteger(tag) && tag >= 0) used.add(tag);
+    }
+    const nextTag = nextFreeTagId(used);
+    appendMenuConfigRow({name: `菜品 ${nextTag}`, food_tag_id: nextTag, cook_seconds: 20});
+    setMenuConfigMsg("");
+  });
+}
+
+if (resetMenuConfigBtn) {
+  resetMenuConfigBtn.addEventListener("click", () => {
+    renderMenuConfigRows();
+    setMenuConfigMsg("已恢复为当前生效的菜单配置。");
+  });
+}
+
+if (menuConfigPanel) {
+  menuConfigPanel.addEventListener("submit", async event => {
+    event.preventDefault();
+    if (savingMenu) return;
+    const items = [];
+    const seenTags = new Set();
+    const seenNames = new Set();
+    for (const row of menuConfigRows.children) {
+      const [nameEl, tagEl, secEl] = row.querySelectorAll("input");
+      const name = nameEl.value.trim();
+      const tag = tagEl.valueAsNumber;
+      const cookSeconds = secEl.valueAsNumber;
+      if (!name || name.length > 24) {
+        setMenuConfigMsg("每道菜品都需要 1–24 字的名称。", "err");
+        nameEl.focus();
+        return;
+      }
+      if (!Number.isInteger(tag) || tag < 0) {
+        setMenuConfigMsg(`「${name}」的 Tag ID 必须是非负整数。`, "err");
+        tagEl.focus();
+        return;
+      }
+      if (potTagId !== null && tag === potTagId) {
+        setMenuConfigMsg(`Tag ${tag} 是锅标签，不能分给「${name}」。`, "err");
+        tagEl.focus();
+        return;
+      }
+      if (seenTags.has(tag)) {
+        setMenuConfigMsg(`Tag ${tag} 重复了，请确保每个菜品对应唯一 Tag ID。`, "err");
+        tagEl.focus();
+        return;
+      }
+      if (seenNames.has(name)) {
+        setMenuConfigMsg(`菜品名称「${name}」重复了，请确保一一对应。`, "err");
+        nameEl.focus();
+        return;
+      }
+      if (!Number.isInteger(cookSeconds) || cookSeconds < 1 || cookSeconds > 3600) {
+        setMenuConfigMsg(`「${name}」的默认秒数需在 1–3600 之间。`, "err");
+        secEl.focus();
+        return;
+      }
+      seenTags.add(tag);
+      seenNames.add(name);
+      items.push({food_tag_id: tag, name, cook_seconds: cookSeconds});
+    }
+
+    savingMenu = true;
+    updateMenuRowButtons();
+    setMenuConfigMsg("正在保存并同步配置…");
+    try {
+      const resp = await fetch("/api/ingredients", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({items}),
+        signal: AbortSignal.timeout(5000),
+      });
+      const result = await resp.json();
+      if (!resp.ok) {
+        setMenuConfigMsg(result.message || "保存失败", "err");
+        return;
+      }
+      await loadMenu();
+      setMenuConfigMsg(result.message || "已保存菜品配置", "ok");
+    } catch {
+      setMenuConfigMsg("网络异常，未能保存配置。", "err");
+    } finally {
+      savingMenu = false;
+      updateMenuRowButtons();
+    }
+  });
+}
 
 poll();

@@ -204,6 +204,29 @@ class ConsoleTasks:
                         break
 
 
+def _read_pot_tag_id(planner_path):
+    if not planner_path or not Path(planner_path).is_file():
+        return None
+    try:
+        import yaml
+        raw = yaml.safe_load(Path(planner_path).read_text(encoding="utf-8")) or {}
+        val = raw.get("pot_tag_id")
+        return int(val) if val is not None else None
+    except Exception:
+        return None
+
+
+def _sync_planner_food_tags(planner_path, food_tag_ids):
+    if not planner_path or not Path(planner_path).is_file():
+        return False
+    import yaml
+    path = Path(planner_path)
+    raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    raw["food_tag_ids"] = [int(t) for t in food_tag_ids]
+    path.write_text(yaml.safe_dump(raw, sort_keys=False, allow_unicode=True), encoding="utf-8")
+    return True
+
+
 def run_plan_queue(tasks, client, stop):
     while not stop.wait(0.25):
         tasks.advance_plan(client)
@@ -230,6 +253,15 @@ class ConsoleHandler(BaseHTTPRequestHandler):
             })
         elif self.path == "/api/ingredients":
             self.send_json(HTTPStatus.OK, list(self.server.menu.values()))
+        elif self.path == "/api/menu/config":
+            planner_path = getattr(self.server, "planner_config_path", None)
+            menu_path = getattr(self.server, "menu_path", None)
+            self.send_json(HTTPStatus.OK, {
+                "items": list(self.server.menu.values()),
+                "pot_tag_id": _read_pot_tag_id(planner_path),
+                "menu_path": str(menu_path) if menu_path else None,
+                "planner_config_path": str(planner_path) if planner_path and Path(planner_path).is_file() else None,
+            })
         elif self.path == "/api/chat":
             self.send_json(HTTPStatus.OK, {"mode": self.server.chat.mode})
         elif self.path in ASSETS:
@@ -248,6 +280,9 @@ class ConsoleHandler(BaseHTTPRequestHandler):
         if self.path in {"/api/plan", "/api/plan/cancel"}:
             self.handle_plan()
             return
+        if self.path == "/api/ingredients":
+            self.update_ingredients()
+            return
         if self.path == "/api/retrieve":
             self.handle_retrieve()
             return
@@ -263,6 +298,54 @@ class ConsoleHandler(BaseHTTPRequestHandler):
             return
         status, result = self.server.tasks.start(request, self.server.task_client)
         self.send_json(status, result)
+
+    def update_ingredients(self):
+        plan = self.server.tasks.dashboard().get("plan")
+        if plan and plan.get("active"):
+            self.send_json(HTTPStatus.CONFLICT, {"message": "当前计时计划执行中，请先完成或取消待下锅菜品后再改菜单"})
+            return
+        try:
+            payload = self.read_json(16384)
+            items = payload["items"] if isinstance(payload, dict) and "items" in payload else payload
+            new_menu = parse_menu(items)
+            planner_path = getattr(self.server, "planner_config_path", None)
+            pot_tag_id = _read_pot_tag_id(planner_path)
+            if pot_tag_id is not None and pot_tag_id in new_menu:
+                raise ValueError(f"Tag {pot_tag_id} 已被设为锅标签 (pot_tag_id)，不能作菜品标签")
+        except (ValueError, KeyError, RecursionError) as exc:
+            msg = str(exc)
+            if "distinct food_tag_id" in msg:
+                msg = "Tag ID 不能重复且必须为非负整数"
+            elif "distinct dish name" in msg:
+                msg = "菜品名称不能重复"
+            elif "锅标签" not in msg:
+                msg = "请填写 1–12 道菜品，确保名称、Tag ID 和计时秒数（1–3600）均有效且不重复"
+            self.send_json(HTTPStatus.BAD_REQUEST, {"message": msg})
+            return
+
+        self.server.menu = new_menu
+        if hasattr(self.server.task_client, "_lock") and hasattr(self.server.task_client, "_food_tag_ids"):
+            with self.server.task_client._lock:
+                self.server.task_client._food_tag_ids = frozenset(new_menu.keys())
+
+        menu_path = getattr(self.server, "menu_path", None)
+        if menu_path is not None:
+            path = Path(menu_path)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(list(new_menu.values()), ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+        synced = False
+        try:
+            synced = _sync_planner_food_tags(planner_path, list(new_menu.keys()))
+        except Exception as exc:
+            logging.warning("Failed to sync planner_real.yaml: %s", exc)
+
+        self.send_json(HTTPStatus.OK, {
+            "items": list(new_menu.values()),
+            "pot_tag_id": pot_tag_id,
+            "planner_synced": synced,
+            "message": f"已生效 {len(new_menu)} 道菜品配置" + ("并同步到调度器" if synced else ""),
+        })
 
     def handle_retrieve(self):
         try:
@@ -340,6 +423,9 @@ class ConsoleHandler(BaseHTTPRequestHandler):
 
 
 def main():
+    default_planner_cfg = Path(__file__).resolve().parent.parent / "config" / "planner_real.yaml"
+    default_menu_json = Path(__file__).resolve().parent.parent / "config" / "menu_real.json"
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8000)
@@ -348,10 +434,11 @@ def main():
     parser.add_argument("--food-name")
     parser.add_argument("--cook-seconds", type=int, help="default countdown for a single food entry")
     parser.add_argument("--menu", type=Path, help="JSON menu with tag IDs, names and cook seconds")
+    parser.add_argument("--planner-config", type=Path, default=None, help="planner_real.yaml path to sync food_tag_ids")
     parser.add_argument("--mock-fail", choices=("detect",))
     args = parser.parse_args()
-    if args.mode == "ros" and args.food_tag_id is None and args.menu is None:
-        parser.error("--mode ros requires an actual --food-tag-id or --menu")
+    if args.mode == "ros" and args.food_tag_id is None and args.menu is None and not default_menu_json.is_file():
+        parser.error("--mode ros requires an actual --food-tag-id, --menu, or config/menu_real.json")
     if args.menu and any(value is not None for value in (args.food_tag_id, args.food_name, args.cook_seconds)):
         parser.error("choose either --menu or the single food flags")
     if args.mock_fail and args.mode != "mock":
@@ -362,6 +449,8 @@ def main():
     try:
         if args.menu:
             menu = parse_menu(json.loads(args.menu.read_text(encoding="utf-8")))
+        elif args.mode != "mock" and args.food_tag_id is None and default_menu_json.is_file():
+            menu = parse_menu(json.loads(default_menu_json.read_text(encoding="utf-8")))
         elif use_demo_menu:
             menu = parse_menu(DEMO_MENU)
         else:
@@ -388,6 +477,8 @@ def main():
         server.task_client = client
         server.mode = args.mode
         server.menu = menu
+        server.menu_path = args.menu or (default_menu_json if args.mode != "mock" else None)
+        server.planner_config_path = args.planner_config or (default_planner_cfg if args.mode != "mock" else None)
         server.chat = ChatAssistant()
         stop_queue = Event()
         queue_worker = Thread(target=run_plan_queue, args=(tasks, client, stop_queue), daemon=True)
