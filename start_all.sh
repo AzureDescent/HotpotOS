@@ -13,6 +13,14 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 LOG_DIR="$ROOT/logs"
 mkdir -p "$LOG_DIR"
 
+# 自动加载项目根目录 .env（例如 GLM_API_KEY，不提交进 Git）
+if [ -f "$ROOT/.env" ]; then
+  set -a
+  # shellcheck disable=SC1091
+  source "$ROOT/.env"
+  set +a
+fi
+
 BACKEND_PORT="${BACKEND_PORT:-8770}"
 CONSOLE_PORT="${CONSOLE_PORT:-8000}"
 CAMERA_EXPOSURE="${CAMERA_EXPOSURE:-60}"

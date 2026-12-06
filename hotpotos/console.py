@@ -11,9 +11,12 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Event, Lock, Thread
+import urllib.error
+import urllib.request
 from urllib.parse import urlparse
 
 from hotpotos.chat import ChatAssistant, describe_task, parse_chat, parse_persona, parse_proactive
+from hotpotos.food_vision import FoodVisionError, recognize_dishes_from_snapshot
 from hotpotos.menu import DEFAULT_TWO_DISH_MENU, DEMO_MENU, SINGLE_FOOD_DEMO, parse_menu, parse_plan
 from hotpotos.mock_task_manager import MockTaskManager
 from hotpotos.task_protocol import (
@@ -458,6 +461,9 @@ class ConsoleHandler(BaseHTTPRequestHandler):
         if self.path == "/api/ingredients":
             self.update_ingredients()
             return
+        if self.path == "/api/ingredients/scan":
+            self.scan_ingredients()
+            return
         if self.path == "/api/retrieve":
             self.handle_retrieve()
             return
@@ -521,6 +527,88 @@ class ConsoleHandler(BaseHTTPRequestHandler):
             "planner_synced": synced,
             "message": f"已生效 {len(new_menu)} 道菜品配置" + ("并同步到调度器" if synced else ""),
         })
+
+    def scan_ingredients(self):
+        plan = self.server.tasks.dashboard().get("plan")
+        if plan and plan.get("active"):
+            self.send_json(HTTPStatus.CONFLICT, {"message": "当前计时计划执行中，请先完成或取消待下锅菜品后再 AI 识菜"})
+            return
+
+        move_to_food_view = True
+        try:
+            size = int(self.headers.get("Content-Length", "0") or 0)
+            if size > 0:
+                body = self.read_json(1024)
+                if isinstance(body, dict) and "move_to_food_view" in body:
+                    move_to_food_view = bool(body["move_to_food_view"])
+        except (ValueError, RecursionError):
+            self.send_json(HTTPStatus.BAD_REQUEST, {"message": "识菜请求参数无效"})
+            return
+
+        backend_url = (getattr(self.server, "backend_url", "") or "").rstrip("/")
+        if not backend_url:
+            self.send_json(
+                HTTPStatus.BAD_REQUEST,
+                {"message": "当前模式未连接视觉后端（请以 --mode ros 启动或配置 --backend-url）"},
+            )
+            return
+
+        snap_url = f"{backend_url}/api/vision/snapshot?move_to_food_view={'1' if move_to_food_view else '0'}"
+        try:
+            with urllib.request.urlopen(snap_url, timeout=25.0) as resp:
+                snapshot = json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            detail = exc.read().decode("utf-8", errors="replace")
+            try:
+                err_msg = json.loads(detail).get("error") or detail[:200]
+            except Exception:
+                err_msg = detail[:200] or f"HTTP {exc.code}"
+            self.send_json(HTTPStatus.BAD_REQUEST, {"message": err_msg})
+            return
+        except urllib.error.URLError as exc:
+            self.send_json(
+                HTTPStatus.BAD_GATEWAY,
+                {"message": f"无法连接视觉后端 ({backend_url})：{exc.reason}"},
+            )
+            return
+        except Exception as exc:
+            self.send_json(HTTPStatus.BAD_GATEWAY, {"message": f"获取视觉快照失败：{exc}"})
+            return
+
+        if not isinstance(snapshot, dict) or not snapshot.get("ok"):
+            self.send_json(
+                HTTPStatus.BAD_REQUEST,
+                {"message": (snapshot.get("error") if isinstance(snapshot, dict) else None) or "抓拍失败"},
+            )
+            return
+
+        try:
+            result = recognize_dishes_from_snapshot(snapshot)
+        except FoodVisionError as exc:
+            self.send_json(
+                HTTPStatus.BAD_REQUEST,
+                {
+                    "message": str(exc),
+                    "image_b64": snapshot.get("image_b64", ""),
+                    "detections": snapshot.get("detections", []),
+                },
+            )
+            return
+
+        self.send_json(
+            HTTPStatus.OK,
+            {
+                "items": result["items"],
+                "image_b64": snapshot.get("image_b64", ""),
+                "width": snapshot.get("width", 0),
+                "height": snapshot.get("height", 0),
+                "pot_tag_id": snapshot.get("pot_tag_id"),
+                "detections": snapshot.get("detections", []),
+                "model": result["model"],
+                "moved_to_food_view": bool(snapshot.get("moved_to_food_view")),
+                "message": f"识别到 {len(result['items'])} 道食材（{result['model']}），请确认后更新菜单",
+            },
+        )
 
     def handle_retrieve(self):
         try:
@@ -680,6 +768,7 @@ def main():
         else:
             server.pot_slots_path = None
         backend_url = DEFAULT_BACKEND_URL if (args.backend_url is None and args.mode == "ros") else (args.backend_url or "")
+        server.backend_url = backend_url.rstrip("/")
         server.telemetry = TelemetryBridge(backend_url=backend_url)
         server.chat = ChatAssistant()
         stop_queue = Event()

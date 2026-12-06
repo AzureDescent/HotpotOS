@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import argparse
+import base64
 import json
 import math
 import signal
@@ -21,7 +22,7 @@ from collections import deque
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 import cv2
 import numpy as np
@@ -553,6 +554,8 @@ class HotpotOSBackend(Node):
         self._cancel_event = threading.Event()
 
         self._jpeg: bytes | None = None
+        self._raw_bgr: np.ndarray | None = None
+        self._raw_bgr_stamp: float = 0.0
         self._frame_seq = 0
         self._K = None
         self._last_det: dict | None = None
@@ -818,6 +821,8 @@ class HotpotOSBackend(Node):
             return
 
         with self._lock:
+            self._raw_bgr = frame.copy()
+            self._raw_bgr_stamp = now
             det = self._last_det
             K = self._K
 
@@ -2096,6 +2101,111 @@ class HotpotOSBackend(Node):
                 },
             }
 
+    def capture_vision_snapshot(self, *, move_to_food_view: bool = False, settle_sec: float = 0.8) -> dict:
+        """可选先移动至 food_view，停稳后抓取当前高清帧与 AprilTag 像素坐标，绘制 TAG #ID 标注供 VLM 识别。"""
+        hp_cfg = self.read_hotpotos_config()
+        pot_tag_id = int(hp_cfg.get("pot_tag_id", self.cfg_store.get_all().get("pot_tag_id", 2)))
+
+        if move_to_food_view:
+            food_view_deg = hp_cfg.get("food_view_joints_deg")
+            if not isinstance(food_view_deg, list) or len(food_view_deg) != 6:
+                return {"ok": False, "error": "未配置 food_view 观测位（planner_real.yaml 缺少 food_view_joints_rad）"}
+            if not self._task_lock.acquire(timeout=0.5):
+                return {"ok": False, "error": "机械臂正在执行其他任务，请等待完成后再识菜"}
+            try:
+                self._cancel_event.clear()
+                self._ensure_can_ready()
+                transit_spd = int(self.cfg_store.get_all().get("transit_speed_pct", 45))
+                spd = max(10, min(80, transit_spd))
+                self._log_task(f"[AI 识菜] 移动至 food_view {[round(v, 1) for v in food_view_deg]}° ({spd}%)", "AI 识菜")
+                self._move_joints_direct([float(v) for v in food_view_deg], spd)
+                time.sleep(max(0.3, min(2.0, float(settle_sec))))
+                settled_t = time.time()
+                with self._lock:
+                    prev_det_stamp = self._last_det["stamp"] if self._last_det else -1.0
+                deadline = time.monotonic() + 2.0
+                while time.monotonic() < deadline:
+                    with self._lock:
+                        has_fresh_img = self._raw_bgr is not None and self._raw_bgr_stamp >= settled_t
+                        cur_det_stamp = self._last_det["stamp"] if self._last_det else -1.0
+                    if has_fresh_img and (cur_det_stamp != prev_det_stamp or (time.monotonic() + 0.8) > deadline):
+                        break
+                    time.sleep(0.05)
+            except Exception as exc:
+                return {"ok": False, "error": f"移动至 food_view 失败：{exc}"}
+            finally:
+                self._task_lock.release()
+
+        with self._lock:
+            raw_bgr = None if self._raw_bgr is None else self._raw_bgr.copy()
+            det = self._last_det
+
+        if raw_bgr is None:
+            return {"ok": False, "error": "暂无相机画面，请确认相机节点已启动"}
+
+        h, w = raw_bgr.shape[:2]
+        max_w = 960
+        scale = min(1.0, float(max_w) / float(w)) if w > 0 else 1.0
+        if scale < 0.999:
+            img = cv2.resize(raw_bgr, (int(round(w * scale)), int(round(h * scale))), interpolation=cv2.INTER_AREA)
+        else:
+            img = raw_bgr
+        out_h, out_w = img.shape[:2]
+
+        detections: list[dict] = []
+        items = list((det or {}).get("items") or [])
+        items.sort(key=lambda it: int(it.get("id", 0)))
+        for item in items:
+            tid = int(item.get("id", -1))
+            if tid < 0 or tid == pot_tag_id:
+                continue
+            corners_raw = item.get("corners") or []
+            corners_px: list[list[float]] = []
+            center_px: list[float] = [round(out_w / 2.0, 1), round(out_h / 2.0, 1)]
+            bbox_px: list[float] = [0.0, 0.0, 0.0, 0.0]
+            if len(corners_raw) == 8:
+                xs = [float(corners_raw[i]) * scale for i in range(0, 8, 2)]
+                ys = [float(corners_raw[i]) * scale for i in range(1, 8, 2)]
+                corners_px = [[round(xs[i], 1), round(ys[i], 1)] for i in range(4)]
+                cx = round(sum(xs) / 4.0, 1)
+                cy = round(sum(ys) / 4.0, 1)
+                center_px = [cx, cy]
+                x1, y1, x2, y2 = min(xs), min(ys), max(xs), max(ys)
+                bbox_px = [round(x1, 1), round(y1, 1), round(x2, 1), round(y2, 1)]
+                pts = np.array(corners_px, dtype=np.int32).reshape(4, 2)
+                cv2.polylines(img, [pts], True, (0, 235, 130), 3, cv2.LINE_AA)
+                label = f"TAG #{tid}"
+                font = cv2.FONT_HERSHEY_SIMPLEX
+                (tw, th), _ = cv2.getTextSize(label, font, 0.72, 2)
+                lx = int(max(4, min(out_w - tw - 12, x1)))
+                ly = int(max(th + 10, y1 - 8))
+                cv2.rectangle(img, (lx - 4, ly - th - 6), (lx + tw + 6, ly + 4), (16, 185, 129), -1)
+                cv2.putText(img, label, (lx, ly - 1), font, 0.72, (10, 18, 16), 2, cv2.LINE_AA)
+
+            detections.append(
+                {
+                    "id": tid,
+                    "center_px": center_px,
+                    "bbox_px": bbox_px,
+                    "corners_px": corners_px,
+                    "base_mm": item.get("base_mm"),
+                }
+            )
+
+        ok, buf = cv2.imencode(".jpg", img, [int(cv2.IMWRITE_JPEG_QUALITY), 82])
+        if not ok:
+            return {"ok": False, "error": "JPEG 编码失败"}
+
+        return {
+            "ok": True,
+            "moved_to_food_view": bool(move_to_food_view),
+            "image_b64": base64.b64encode(buf.tobytes()).decode("ascii"),
+            "width": out_w,
+            "height": out_h,
+            "pot_tag_id": pot_tag_id,
+            "detections": detections,
+        }
+
 
 # ----------------------------------------------------------------------
 # HTTP Server
@@ -2133,6 +2243,11 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(self.node.get_state())
         if path == "/api/poses":
             return self._json({"ok": True, "poses": self.node.pose_store.list_all()})
+        if path == "/api/vision/snapshot":
+            qs = parse_qs(urlparse(self.path).query)
+            move = qs.get("move_to_food_view", ["0"])[0].lower() in ("1", "true", "yes")
+            res = self.node.capture_vision_snapshot(move_to_food_view=move)
+            return self._json(res, 200 if res.get("ok") else 400)
         if path == "/stream.mjpg":
             self.send_response(200)
             self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=frame")

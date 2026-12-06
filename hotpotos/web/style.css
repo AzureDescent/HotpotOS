@@ -326,7 +326,25 @@ dialog { width: min(100% - 2rem, 440px); padding: 1.25rem; color: var(--ink); bo
 dialog::backdrop { background: rgba(35, 20, 13, 0.56); }
 .confirm-form { display: grid; gap: .85rem; }
 .confirm-form ol { margin: 0; padding-left: 1.45rem; display: grid; gap: .35rem; }
-.confirm-actions { display: flex; gap: .5rem; justify-content: end; }
+.confirm-actions { display: flex; gap: .5rem; justify-content: end; flex-wrap: wrap; }
+
+.ai-scan-btn { border-color: #e69d7e; background: #fff7f1; color: var(--dark-orange); font-weight: 700; }
+.ai-scan-btn:hover:not(:disabled) { background: var(--orange-soft); }
+.ai-scan-dialog { width: min(100% - 2rem, 640px); }
+.ai-scan-form { display: grid; gap: .78rem; }
+.ai-scan-head { display: flex; align-items: center; justify-content: space-between; gap: .5rem; flex-wrap: wrap; }
+.ai-scan-head h2 { margin: 0; font-size: 1.12rem; }
+.ai-scan-status-err { color: #ab3118; font-weight: 600; }
+.ai-scan-preview-wrap { border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: #17120f; display: flex; justify-content: center; }
+.ai-scan-preview-wrap img { display: block; width: 100%; max-height: 290px; object-fit: contain; }
+.ai-scan-rows { display: grid; gap: .48rem; max-height: 260px; overflow-y: auto; padding-right: 2px; }
+.ai-scan-row { display: grid; grid-template-columns: auto minmax(0, 1fr) 5.6rem auto; gap: .42rem; align-items: center; padding: .48rem .56rem; border: 1px solid var(--line); border-radius: 10px; background: #fffdf9; }
+.ai-scan-tag { display: inline-flex; align-items: center; justify-content: center; min-width: 3.8rem; padding: .24rem .48rem; border-radius: 7px; background: #e8f7ef; color: #0f6b43; font-size: .76rem; font-weight: 750; }
+.ai-scan-row input { min-width: 0; min-height: 34px; border: 1px solid var(--line); border-radius: 7px; background: #fff; color: var(--ink); padding: .24rem .48rem; font-size: .85rem; }
+.ai-scan-sec-wrap { display: inline-flex; align-items: center; gap: .25rem; font-size: .78rem; color: var(--muted); }
+.ai-scan-sec-wrap input { width: 4.1rem; text-align: right; }
+.ai-scan-del { min-height: 32px; min-width: 32px; padding: 0; border-radius: 7px; font-size: .9rem; }
+.ai-scan-reason { grid-column: 1 / -1; color: var(--muted); font-size: .75rem; line-height: 1.35; }
 
 @media (max-width: 960px) {
   .workspace { grid-template-columns: 1fr; }

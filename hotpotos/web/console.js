@@ -972,6 +972,178 @@ if (menuConfigPanel) {
   });
 }
 
+const aiScanBtn = byId("ai-scan-menu");
+const aiScanDialog = byId("ai-scan-dialog");
+const aiScanForm = byId("ai-scan-form");
+const aiScanModel = byId("ai-scan-model");
+const aiScanStatus = byId("ai-scan-status");
+const aiScanPreviewWrap = byId("ai-scan-preview-wrap");
+const aiScanImg = byId("ai-scan-img");
+const aiScanRows = byId("ai-scan-rows");
+const aiScanRetryBtn = byId("ai-scan-retry");
+const aiScanCancelBtn = byId("ai-scan-cancel");
+const aiScanApplyBtn = byId("ai-scan-apply");
+
+let scanningMenu = false;
+
+function setAiScanStatus(text, isError = false) {
+  if (!aiScanStatus) return;
+  aiScanStatus.textContent = text || "";
+  aiScanStatus.classList.toggle("ai-scan-status-err", Boolean(isError));
+}
+
+function updateAiScanButtons() {
+  const hasRows = Boolean(aiScanRows && aiScanRows.querySelectorAll(".ai-scan-row").length > 0);
+  if (aiScanApplyBtn) aiScanApplyBtn.disabled = scanningMenu || !hasRows;
+  if (aiScanRetryBtn) aiScanRetryBtn.disabled = scanningMenu;
+  if (aiScanBtn) aiScanBtn.disabled = scanningMenu || Boolean(state?.plan?.active);
+}
+
+function renderAiScanRows(items) {
+  if (!aiScanRows) return;
+  aiScanRows.replaceChildren();
+  for (const item of items || []) {
+    const row = element("div", "ai-scan-row");
+    row.dataset.tagId = String(item.food_tag_id);
+
+    const tagBadge = element("span", "ai-scan-tag", `Tag #${item.food_tag_id}`);
+    const nameInput = document.createElement("input");
+    nameInput.type = "text";
+    nameInput.className = "ai-scan-name";
+    nameInput.maxLength = 24;
+    nameInput.required = true;
+    nameInput.value = item.name || "";
+    nameInput.placeholder = "食材名称";
+    nameInput.setAttribute("aria-label", `Tag ${item.food_tag_id} 菜品名称`);
+
+    const secWrap = element("label", "ai-scan-sec-wrap");
+    const secInput = document.createElement("input");
+    secInput.type = "number";
+    secInput.className = "ai-scan-sec";
+    secInput.min = "1";
+    secInput.max = "3600";
+    secInput.step = "1";
+    secInput.required = true;
+    secInput.value = String(item.cook_seconds ?? 20);
+    secInput.setAttribute("aria-label", `Tag ${item.food_tag_id} 推荐涮煮秒数`);
+    secWrap.append(secInput, document.createTextNode("秒"));
+
+    const delBtn = element("button", "secondary ai-scan-del", "×");
+    delBtn.type = "button";
+    delBtn.title = "移除此识别项";
+    delBtn.addEventListener("click", () => {
+      row.remove();
+      updateAiScanButtons();
+    });
+
+    row.append(tagBadge, nameInput, secWrap, delBtn);
+    if (item.reason) {
+      row.append(element("small", "ai-scan-reason", `AI 建议：${item.reason}`));
+    }
+    aiScanRows.append(row);
+  }
+  updateAiScanButtons();
+}
+
+async function runAiScan() {
+  if (scanningMenu || !aiScanDialog) return;
+  if (state?.plan?.active) {
+    setStickyNotice("当前计时计划执行中，请先完成或取消待下锅菜品后再 AI 识菜。", 3000);
+    return;
+  }
+  scanningMenu = true;
+  if (!aiScanDialog.open) aiScanDialog.showModal();
+  if (aiScanModel) aiScanModel.hidden = true;
+  if (aiScanPreviewWrap) aiScanPreviewWrap.hidden = true;
+  if (aiScanRows) aiScanRows.replaceChildren();
+  setAiScanStatus("正在将机械臂移动至 food_view 并调用 GLM 视觉模型识菜，请稍候…");
+  updateAiScanButtons();
+
+  try {
+    const resp = await fetch("/api/ingredients/scan", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({move_to_food_view: true}),
+      signal: AbortSignal.timeout(45000),
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (data.image_b64 && aiScanImg && aiScanPreviewWrap) {
+      aiScanImg.src = `data:image/jpeg;base64,${data.image_b64}`;
+      aiScanPreviewWrap.hidden = false;
+    }
+    if (data.model && aiScanModel) {
+      aiScanModel.textContent = data.model;
+      aiScanModel.hidden = false;
+    }
+    if (!resp.ok) {
+      setAiScanStatus(data.message || "AI 识菜失败，请检查相机视野与 API 配置后重试。", true);
+      return;
+    }
+    renderAiScanRows(data.items || []);
+    setAiScanStatus(data.message || "识别完成，可微调菜名或秒数后点击「确认更新菜单」。");
+  } catch (err) {
+    const msg = err?.name === "TimeoutError"
+      ? "AI 识菜超时（请检查机械臂是否到位及网络是否可访问 GLM API）"
+      : "网络异常，AI 识菜请求未完成。";
+    setAiScanStatus(msg, true);
+  } finally {
+    scanningMenu = false;
+    updateAiScanButtons();
+  }
+}
+
+if (aiScanBtn && aiScanDialog) {
+  aiScanBtn.addEventListener("click", () => runAiScan());
+}
+if (aiScanRetryBtn) {
+  aiScanRetryBtn.addEventListener("click", () => runAiScan());
+}
+if (aiScanCancelBtn && aiScanDialog) {
+  aiScanCancelBtn.addEventListener("click", () => {
+    if (!scanningMenu) aiScanDialog.close();
+  });
+}
+if (aiScanForm && aiScanDialog) {
+  aiScanForm.addEventListener("submit", async event => {
+    event.preventDefault();
+    if (scanningMenu) return;
+    const rows = Array.from(aiScanRows?.querySelectorAll(".ai-scan-row") || []);
+    const items = rows.map(row => ({
+      food_tag_id: Number.parseInt(row.dataset.tagId, 10),
+      name: row.querySelector(".ai-scan-name")?.value.trim() || "",
+      cook_seconds: Number.parseInt(row.querySelector(".ai-scan-sec")?.value, 10),
+    }));
+    if (!items.length) {
+      setAiScanStatus("请至少保留 1 道菜品再更新菜单。", true);
+      return;
+    }
+    scanningMenu = true;
+    updateAiScanButtons();
+    setAiScanStatus("正在更新菜单并同步调度器…");
+    try {
+      const resp = await fetch("/api/ingredients", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({items}),
+        signal: AbortSignal.timeout(5000),
+      });
+      const result = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        setAiScanStatus(result.message || "更新菜单失败，请检查菜名是否重复。", true);
+        return;
+      }
+      await loadMenu();
+      aiScanDialog.close();
+      setStickyNotice(result.message || `已更新 ${items.length} 道 AI 识别菜品并同步调度器`, 3500);
+    } catch {
+      setAiScanStatus("网络异常，未能更新菜单。", true);
+    } finally {
+      scanningMenu = false;
+      updateAiScanButtons();
+    }
+  });
+}
+
 const jointBarRefs = [];
 if (twinJointsEl && twinViewer) {
   for (let i = 0; i < 6; i += 1) {

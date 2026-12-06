@@ -49,6 +49,7 @@
             <h2 id="menu-title">食材菜单</h2>
             <div class="menu-head-actions">
               <span id="menu-count" class="muted"></span>
+              <button type="button" id="ai-scan-menu" class="secondary ai-scan-btn" title="移动到菜品视角并用 AI 自动识别食材与推荐涮煮时间">✨ AI 识菜</button>
               <button type="button" id="toggle-menu-config" class="secondary menu-config-toggle" aria-expanded="false">配置菜品 / Tag</button>
             </div>
           </div>
@@ -194,6 +195,25 @@
       <div class="confirm-actions">
         <button value="cancel" type="submit" class="secondary" autofocus>返回调整</button>
         <button value="confirm" type="submit" class="primary">确认并排程</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="ai-scan-dialog" class="ai-scan-dialog" aria-labelledby="ai-scan-title">
+    <form id="ai-scan-form" class="ai-scan-form">
+      <div class="ai-scan-head">
+        <h2 id="ai-scan-title">✨ AI 智能识菜预览</h2>
+        <span id="ai-scan-model" class="mode" hidden></span>
+      </div>
+      <p id="ai-scan-status" class="hint" role="status"></p>
+      <div id="ai-scan-preview-wrap" class="ai-scan-preview-wrap" hidden>
+        <img id="ai-scan-img" alt="食材识别标注预览图">
+      </div>
+      <div id="ai-scan-rows" class="ai-scan-rows"></div>
+      <div class="confirm-actions">
+        <button type="button" id="ai-scan-retry" class="secondary">重新识别</button>
+        <button type="button" id="ai-scan-cancel" class="secondary">取消</button>
+        <button type="submit" id="ai-scan-apply" class="primary" disabled>确认更新菜单</button>
       </div>
     </form>
   </dialog>
