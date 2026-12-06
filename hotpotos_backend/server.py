@@ -1089,15 +1089,15 @@ class HotpotOSBackend(Node):
                 err = max(abs(cur[i] - target_deg[i]) for i in range(6))
                 delta = max(abs(cur[i] - prev_cur[i]) for i in range(6)) if prev_cur else 999.0
                 prev_cur = cur
-                if err <= 0.8 and delta <= 0.12:
+                if err <= 1.0 and delta <= 0.15:
                     stable_ticks += 1
-                    if stable_ticks >= 4:
+                    if stable_ticks >= 2:
                         return
                 else:
                     stable_ticks = 0
-                if err <= 2.0 and delta <= 0.08:
+                if err <= 2.2 and delta <= 0.10:
                     settled_loose_ticks += 1
-                    if settled_loose_ticks >= 10:
+                    if settled_loose_ticks >= 5:
                         return
                 else:
                     settled_loose_ticks = 0
@@ -1105,7 +1105,7 @@ class HotpotOSBackend(Node):
             with self._can_lock:
                 self.piper.MotionCtrl_2(0x01, 0x01, spd, 0x00)
                 self.piper.JointCtrl(*cmd)
-            time.sleep(0.08)
+            time.sleep(0.04)
         raise TimeoutError(f"关节直达超时（>{timeout_s:.0f}s）")
 
     @staticmethod
@@ -1128,6 +1128,7 @@ class HotpotOSBackend(Node):
         speed_pct: int,
         timeout_s: float = 15.0,
         auto_tilt: bool = True,
+        settle_s: float = 0.08,
     ) -> None:
         """把目标指尖（tcp_link）位姿换算为法兰位姿，直接发给 PiPER EndPoseCtrl；遇 J4/逆解超限时自动向外微倾重试。"""
         self._ensure_can_ready()
@@ -1181,12 +1182,13 @@ class HotpotOSBackend(Node):
                     if dist_mm <= 4.0 and r_err <= 3.0:
                         if abs(tilt_deg) > 1e-3:
                             self._log_task(f"[自动微倾] 已以向外微倾 {tilt_deg:+.0f}° 顺利到达目标（避开 J4 限位）")
-                        time.sleep(0.25)
+                        if settle_s > 0.0:
+                            time.sleep(settle_s)
                         return
                 with self._can_lock:
                     self.piper.MotionCtrl_2(0x01, 0x00, spd, 0x00)
                     self.piper.EndPoseCtrl(X, Y, Z, RX, RY, RZ)
-                time.sleep(0.08)
+                time.sleep(0.04)
 
             if ik_rejected:
                 if ti + 1 < len(tilts):
@@ -1203,11 +1205,31 @@ class HotpotOSBackend(Node):
     def _set_gripper_direct(self, width_mm: float, effort: float = 0.6) -> None:
         self._ensure_can_ready()
         w_mm = max(0.0, min(self.gripper_max_mm, float(width_mm)))
+        with self._lock:
+            cur_mm = self._gripper_mm
+        # 已在目标开合宽度附近（±3mm）直接返回，避免无意义等待
+        if abs(cur_mm - w_mm) <= 3.0:
+            return
         eff = int(round(max(0.1, min(1.0, float(effort))) * 2000.0))
         with self._can_lock:
             self.piper.MotionCtrl_2(0x01, 0x01, self.speed_pct, 0x00)
             self.piper.GripperCtrl(int(round(w_mm * 1000.0)), eff, 0x01, 0x00)
-        time.sleep(0.6)
+        t0 = time.monotonic()
+        prev_mm = cur_mm
+        still_ticks = 0
+        while time.monotonic() - t0 < 0.50:
+            time.sleep(0.04)
+            with self._lock:
+                now_mm = self._gripper_mm
+            if abs(now_mm - w_mm) <= 3.0:
+                return
+            if time.monotonic() - t0 >= 0.18 and abs(now_mm - prev_mm) <= 0.4:
+                still_ticks += 1
+                if still_ticks >= 2:
+                    return
+            else:
+                still_ticks = 0
+            prev_mm = now_mm
 
     def _detect_tag_base_T(self, tag_id: int, timeout_s: float = 8.0) -> np.ndarray:
         if not self.det_cli.wait_for_service(timeout_sec=2.0):
@@ -1875,14 +1897,15 @@ class HotpotOSBackend(Node):
             self._cancel_event.clear()
             target_deg = [math.degrees(float(v)) for v in gh.request.joints_rad[:6]]
             req_spd = int(round(float(gh.request.speed_ratio or 0.15) * 100.0))
-            transit_spd = int(self.cfg_store.get_all().get("transit_speed_pct", 45))
+            transit_spd = int(self.cfg_store.get_all().get("transit_speed_pct", 55))
             spd = max(10, min(80, max(req_spd, transit_spd)))
-            settle = float(gh.request.settle_sec) if gh.request.settle_sec > 0 else 0.6
-            settle = max(min(settle, 1.0), 0.6)
+            settle = float(gh.request.settle_sec) if gh.request.settle_sec >= 0 else 0.20
+            settle = max(0.0, min(settle, 0.5))
             try:
-                self._log_task(f"[ROS Action] move_joints -> {[round(v, 1) for v in target_deg]}° ({spd}%, 停稳 {settle:.1f}s)", "ROS 关节运动")
+                self._log_task(f"[ROS Action] move_joints -> {[round(v, 1) for v in target_deg]}° ({spd}%, 停稳 {settle:.2f}s)", "ROS 关节运动")
                 self._move_joints_direct(target_deg, spd)
-                time.sleep(settle)
+                if settle > 0.0:
+                    time.sleep(settle)
                 res.success, res.message = True, "ok"
                 gh.succeed()
             except Exception as exc:
@@ -2027,7 +2050,8 @@ class HotpotOSBackend(Node):
                         "ROS 途径点",
                     )
                     gh.publish_feedback(ExecuteWaypoints.Feedback(current_index=idx, total=len(parsed), dist_mm=0.0))
-                    self._move_tcp_direct(tuple(xyz), rpy, spd)
+                    is_last_wp = idx + 1 >= len(parsed)
+                    self._move_tcp_direct(tuple(xyz), rpy, spd, settle_s=0.10 if is_last_wp else 0.03)
                     resolved.append(req.waypoints[idx])
                 res.resolved_base = resolved
                 res.success, res.message = True, f"全部 {len(resolved)} 点执行完成"

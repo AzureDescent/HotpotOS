@@ -250,12 +250,13 @@ class GlobalPlanner:
                 enter("DETECT", f"retrieve_view_{idx + 1}")
                 is_last = idx + 1 >= len(views)
                 try:
+                    # 只要在任意一个观测位识别到目标立即 break，直接去夹取；非最后视角 1.5s 未看到即切下一个视角
                     food = self._observe(
                         food_tag_id,
                         view_joints,
                         f"锅内食材 {food_tag_id} (视角{idx + 1})",
                         move,
-                        detect_timeout_sec=cfg.detect_timeout_sec if is_last else min(cfg.detect_timeout_sec, 4.0),
+                        detect_timeout_sec=cfg.detect_timeout_sec if is_last else min(cfg.detect_timeout_sec, 1.5),
                     )
                     break
                 except (PlannerError, TimeoutError) as exc:
@@ -269,9 +270,8 @@ class GlobalPlanner:
                         ) from exc
             if food is None:
                 raise PlannerError("TAG_NOT_FOUND", f"未检测到食材标签 {food_tag_id}") from last_err
-            enter("DETECT", "return_from_detection")
-            self.control.go_home(**move)
 
+            # 取出观测位本就在锅上方，识别命中后不再多余回 home，直接张爪并从锅上方 +90mm 下探夹取
             enter("OPEN_GRIPPER")
             self.control.gripper(closed=False, timeout_sec=cfg.motion_timeout_sec)
 
@@ -296,7 +296,10 @@ class GlobalPlanner:
             if serve_wps:
                 for idx, wp_joints in enumerate(serve_wps):
                     enter("MOVE_TO_SERVE", f"wp_{idx + 1}_of_{len(serve_wps)}" if len(serve_wps) > 1 else None)
-                    self.control.move_joints(wp_joints, **move)
+                    try:
+                        self.control.move_joints(wp_joints, settle_sec=0.0, **move)
+                    except TypeError:
+                        self.control.move_joints(wp_joints, **move)
             else:
                 enter("MOVE_TO_SERVE")
                 self.control.go_home(**move)
