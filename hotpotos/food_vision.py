@@ -190,28 +190,38 @@ def build_glm_messages(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
     pot_tag_id = snapshot.get("pot_tag_id")
     detections = snapshot.get("detections") or []
 
-    compact_tags = [
-        {
-            "tag_id": int(d["id"]),
-            "center_px": d.get("center_px"),
-            "bbox_px": d.get("bbox_px"),
-        }
-        for d in detections
-        if pot_tag_id is None or int(d["id"]) != int(pot_tag_id)
-    ]
+    compact_tags = []
+    for d in detections:
+        if pot_tag_id is not None and int(d["id"]) == int(pot_tag_id):
+            continue
+        cpx = d.get("center_px") or [0, 0]
+        pos_hint = ""
+        if width and height and len(cpx) >= 2:
+            xr = float(cpx[0]) / float(width)
+            yr = float(cpx[1]) / float(height)
+            h_pos = "偏左" if xr < 0.35 else ("偏右" if xr > 0.65 else "偏中")
+            v_pos = "偏上" if yr < 0.35 else ("偏下" if yr > 0.65 else "中部")
+            pos_hint = f"{h_pos}{v_pos}"
+        compact_tags.append(
+            {
+                "tag_id": int(d["id"]),
+                "position_hint": pos_hint,
+                "center_px": cpx,
+                "bbox_px": d.get("bbox_px"),
+            }
+        )
 
     system_prompt = (
-        "你是智能火锅机器人 HotpotOS 的视觉识菜助手。"
-        "用户会提供一张带有绿色标注框和 `TAG #ID` 文字的俯拍菜品图，以及每个 AprilTag 的像素坐标。"
-        "每个 AprilTag 贴在对应的食材盘子/滤网/夹取目标旁边。"
-        "请根据图片内容和每个 TAG 的位置，识别出每个 TAG 对应的中文火锅食材名称，并给出合理的火锅推荐涮煮秒数（cook_seconds，整数，单位秒）。"
+        "你是智能火锅机器人 HotpotOS 的视觉识物与涮煮推荐助手。"
+        "图片中有若干绿色方框和 `TAG #ID` 标注的 AprilTag，每个 TAG 贴在对应食材盘子或金属滤网的前方/侧面。"
+        "请严格依据图片中真实可见的外观（颜色、形状、包装、纹理），识别出每个 TAG 紧邻/正上方容器里装的真实物品名称，并给出合理的火锅推荐涮煮秒数（cook_seconds，整数，单位秒）。"
         "严格要求：\n"
-        "1. 只返回纯 JSON 对象，不要包含任何额外解释或 Markdown 代码块。\n"
-        "2. 只输出给定 tag_id 列表中的标签，不要编造不存在的 tag_id。\n"
-        "3. 菜名简洁自然（2-8个中文字，例如：肥牛卷、毛肚、虾滑、土豆片、生菜、蟹柳、冻豆腐、藕片、金针菇等）；若画面里是水果/零食/道具等非典型火锅食材，也请如实简洁命名。\n"
-        "4. cook_seconds 推荐在 10 到 300 秒之间（整数）：常见火锅食材按真实口感推荐（如毛肚 12s、肥牛 15s、生菜 15s、土豆片 90s、丸子 180s）；若是水果或演示道具等通常无需久煮的物品，请给 10-15 秒的演示时长并在 reason 中说明，不要返回 0 秒。\n"
+        "1. 只返回纯 JSON 对象，不要包含任何额外解释或 Markdown 代码块，也不要在最外层套数组。\n"
+        "2. 只输出给定 tag_id 列表中的标签，不要编造不存在的 tag_id，并且务必按像素位置一一对应，不要把不同 TAG 的物品张冠李戴。\n"
+        "3. 严禁凭空猜测图片里不存在的菜名；若滤网里是常见火锅食材就写准确菜名，若是水果、包装盒、饮料或演示道具，也请如实简洁命名（2-8个中文字）。\n"
+        "4. cook_seconds 推荐在 10 到 300 秒之间（整数）：火锅食材按真实口感推荐，非典型食材（如水果/道具）给 10-15 秒演示时长并在 reason 中说明，不要返回 0 秒。\n"
         "5. 返回格式必须严格为：\n"
-        '{"items":[{"food_tag_id":0,"name":"肥牛卷","cook_seconds":15,"reason":"薄切牛肉变色即熟"}]}'
+        '{"items":[{"food_tag_id":<整数ID>,"name":"<真实看到的物品名称>","cook_seconds":<整数秒>,"reason":"<简短理由>"}]}'
     )
 
     user_text = (

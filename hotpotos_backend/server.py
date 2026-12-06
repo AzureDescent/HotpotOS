@@ -2149,8 +2149,15 @@ class HotpotOSBackend(Node):
         if scale < 0.999:
             img = cv2.resize(raw_bgr, (int(round(w * scale)), int(round(h * scale))), interpolation=cv2.INTER_AREA)
         else:
-            img = raw_bgr
+            img = raw_bgr.copy()
         out_h, out_w = img.shape[:2]
+
+        # 手动低曝光（为了 AprilTag 高对比度）下画面偏暗，仅对发给视觉模型的副本做轻量 gamma 提亮，不影响相机曝光
+        mean_luma = float(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY).mean())
+        if mean_luma < 95.0:
+            gamma = 0.52 if mean_luma < 55.0 else 0.68
+            lut = np.array([min(255, int(((i / 255.0) ** gamma) * 255.0)) for i in range(256)], dtype=np.uint8)
+            img = cv2.LUT(img, lut)
 
         detections: list[dict] = []
         items = list((det or {}).get("items") or [])
