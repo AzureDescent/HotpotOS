@@ -1,75 +1,116 @@
 # HotpotOS（涮搭子）
 
 > **DDC2026 地瓜机器人开发者大会 · 12号队伍 · 云汉龙队 出品**
-
-**HotpotOS（涮搭子）** 是为 2026 年 12 月 5–7 日地瓜机器人黑客松打造的智能火锅机器人系统。围绕桌面火锅“边下边煮、各计时不串味、到点稳出锅、桌边有人聊”的真实需求，项目将 **AprilTag 眼在手 3D 视觉定位**、**PiPER-X 六轴机械臂控制**、**多食材并行计时调度**、**WebGL2 URDF 3D 数字孪生控制台** 与 **DeepSeek 火锅搭子对话** 整合为一套开箱即用的桌面级智能烹饪系统。
+>
+> 基于 **地瓜机器人 RDK S100（PREEMPT_RT 实时内核）+ PiPER-X 六轴机械臂 + Orbbec Gemini 305** 打造的桌面级多任务具身智能火锅机器人系统。
 
 ![HotpotOS 系统架构](docs/system-architecture.svg)
 
 ---
 
-## 硬件平台
+## 为什么做 HotpotOS？
 
-| 设备 | 型号 / 规格 | 职责 |
-| --- | --- | --- |
-| 主控计算 | 地瓜机器人 **RDK X5（8 GB）** · Ubuntu 22.04 + ROS 2 Humble | 全栈调度、视觉检测、Web 控制台与 CAN 通信 |
-| 执行机械臂 | **PiPER-X** 六轴机械臂 + 两指平行夹爪（USB2CAN `gs_usb`, `1 Mbps`） | 食材抓取、双锅位下锅、沥汤抬离与多路点出菜 |
-| 3D 视觉 | **Orbbec Gemini 305** 双目 3D 相机（眼在手安装） | 彩色帧采集与锅具/食材 AprilTag 空间定位 |
+传统桌面机械臂演示往往停留在“单次固定坐标抓取”，而真实吃火锅是一个典型的**异步多任务场景**：
+- 不同食材煮制时间完全不同（肥牛 20 秒、鱼丸 30 秒以上），**多道菜需要边下边煮、各自独立计时、不能互相阻塞**；
+- 沸腾锅内水面翻滚、位置变化，下锅与出锅路径容易与锅沿、桌边发生碰撞或触及关节限位；
+- 等锅间隙桌边操作必须**一眼看懂机械臂在干嘛、失败可安全恢复、且有桌边陪伴交互**。
 
-硬件资料与 SDK 索引见 [硬件资料](docs/hardware/)。
+**HotpotOS（涮搭子）** 在一块 **RDK S100** 主控上端到端跑通 **“视觉定位 → 串行取放 → 锅槽分配与并行倒计时 → 锅内重识别与沥汤出菜 → 3D 数字孪生可视化 → AI 桌边陪聊”** 完整闭环，无须外接工控机或 PC。
 
 ---
 
-## 核心功能与亮点
+## 核心技术亮点
 
-- **多食材并行计时与锅槽调度**：支持点选多道食材编排下锅顺序，机械臂串行取放并按锅位优先级（`right` / `left`）分配槽位；单道菜入锅回位后独立倒计时，支持到点提示音、超时秒表、一键取出，以及按菜单配置与 `Tag ID` 一一对应热更新（默认提供适合现场两Tag演示的两菜配置）。
-- **真煮安全与容错控制**：[GlobalPlanner](hotpotos/global_planner.py) 严格执行观测时间戳校核、越障抬高与状态边界停止；捞取出锅时支持可配置的 **`drip_pause_sec` 锅口沥汤停顿**（默认 `2.0 s`）和多路点安全绕障撤离（`serve_waypoints_joints_rad`），防止汤汁滴洒与机械限位碰撞。
-- **PiPER-X 3D 数字孪生触屏驾驶舱**：Web 控制台（`:8000`）针对全屏触摸屏优化为单屏双栏布局，集成基于 WebGL2 的 **PiPER-X + 夹爪真实 URDF `.stl` 3D 渲染**、眼在手相机视锥扫描、AprilTag 实时识别坐标信标、火锅双区全息环与六轴限位仪表盘；并提供强制刷新、初始化清空、`清空已结束` 与`强制删除`等现场兜底控件。
-- **DeepSeek AI 火锅搭子**：支持「普通模式 / 话痨模式」文字陪聊，自动结合当前下锅队列、运行阶段、到点与异常快照进行播报、蘸料推荐与烹饪科普（[chat.py](hotpotos/chat.py)）。
-- **展台级开机守护与防休眠**：内置 USB2CAN 开机初始化与热插拔检测守护进程（`hotpotos-can.service`），以及一键禁用系统休眠/息屏/锁屏脚本（[disable_sleep.sh](tools/disable_sleep.sh)）。
+### 1. RDK S100 实时算力底座，单板全栈协同
+- 运行于 **D-Robotics RDK S100（V1P1 · 6 核 ARM Cortex-A78AE · 9.3 GiB 内存 · Linux 6.1 PREEMPT_RT 实时内核）**，同一主控内并发承载 Gemini 305 RGB-D 采集、ROS 2 Humble AprilTag 实时检测、1 Mbps CAN 机械臂伺服控制、任务状态机与双端 Web 服务。
+- 控制层直接面向 [PiPER SDK](hotpotos_backend/server.py) 与 [GlobalPlanner](hotpotos/global_planner.py)，退场和重启全程保持电机受控，不发送会触发伺服锁死的急停指令。
+
+### 2. “动作串行、计时并行”的火锅双锅槽调度引擎
+- **资源互斥 + 独立计时**：机械臂执行按队列严格串行防碰撞；每道食材一经确认进锅并安全回位，立刻脱离机械臂锁，启动各自独立的倒计时与超时秒表（[console.py](hotpotos/console.py)），支持**边煮边加下一轮菜**。
+- **双锅位冲突保护**：[PotSlotScheduler](hotpotos/real_task_manager.py) 按 `right` / `left` 优先级与锅位占用文件（`config/pot_slots_state.json`）自动分配空槽并阻止同种食材重复占位；支持中途一键指定`取出`已下锅食材。
+
+### 3. 面向真实烹饪场景的运动规划与视觉兜底
+- **严格时序与零陈旧帧抓取**：每次检测强制校验相机帧时间戳（[global_planner.py](hotpotos/global_planner.py)），杜绝机械臂未停稳时的历史检测误触。
+- **双视角防遮挡观测 + 自适应微倾避限**：捞取环节内置 `retrieve_view_1` / `retrieve_view_2` 双视角重识别适应沸水漂移；执行末端接近关节限位时，底层控制器自动尝试渐进微倾姿态角（`auto_tilt`）平滑绕过关节超限（[hotpotos_backend/server.py](hotpotos_backend/server.py)）。
+- **真锅防洒控制**：抬离锅口后支持可配置的 **`drip_pause_sec` 锅口沥汤停顿**（默认 `2.0 s`）与 `serve_waypoints_joints_rad` 多路点绕障撤离，兼顾桌面安全与出菜效率。
+
+### 4. 无第三方依赖自研 WebGL2 3D 数字孪生触屏驾驶舱
+- 专为全屏触控展台打造的单屏双栏界面（`:8000`），通过 `/api/telemetry` 与板端 STL 网格直传，在浏览器原生 **WebGL2** 中亚像素级同步渲染 **PiPER-X 与两指夹爪 11 个真实 URDF 模型部件**、目标虚影、TCP 运动尾迹。
+- 同屏实时叠加 **眼在手相机 FOV 扫描视锥**、**AprilTag 3D 识别点与毫米坐标**、**火锅双区全息环** 及 **六轴关节极限预警条**（[arm_twin.js](hotpotos/web/arm_twin.js)），支持触屏单指拖转、双指缩放与一键全屏放大。
+
+### 5. AI 火锅搭子 & 展台级高可靠运维
+- **DeepSeek 双模式桌边陪聊**：支持「普通模式 / 话痨模式」及快捷提问（[chat.py](hotpotos/chat.py)），实时读取状态快照播报进度、食材涮法与异常排查指引；无密钥时自动降级本地规则引擎，断网不宕机。
+- **现场防翻车工程护栏**：内置 SQLite 任务恢复锁（[task_manager.py](hotpotos/task_manager.py)）、前端`初始化清空`/`强制删除`/强刷按钮、USB2CAN 开机自检+热插拔检测守护服务（`hotpotos-can.service`），以及展台防休眠防息屏一键脚本（[disable_sleep.sh](tools/disable_sleep.sh)）。
+
+---
+
+## 端到端烹饪闭环流程
+
+```mermaid
+flowchart LR
+  A["触屏选菜与编排"] --> B["观察锅标 & 食材 Tag<br/>(时间戳校核)"]
+  B --> C["抓取食材并按优先级<br/>放入空闲锅槽"]
+  C --> D["机械臂回位<br/>启动单菜独立倒计时"]
+  D --> E["AI 搭子陪聊 &<br/>到点声光超时提醒"]
+  E --> F["点击取出<br/>双视角重识别锅内篮"]
+  F --> G["抬离锅口 &<br/>drip_pause 沥汤停顿"]
+  G --> H["多路点绕障出菜<br/>释放锅位回到待机"]
+```
+
+---
+
+## 硬件平台清单
+
+| 角色 | 硬件 / 环境规格 | 职责 |
+| --- | --- | --- |
+| 主控平台 | **地瓜机器人 RDK S100 V1P1**（6× Cortex-A78AE, 9.3 GiB, Linux 6.1 PREEMPT_RT, Ubuntu 22.04 + ROS 2 Humble） | 全栈视觉检测、任务调度、1 Mbps CAN 伺服控制与 Web 驾驶舱服务 |
+| 机械臂 | **PiPER-X 六轴机械臂** + 两指平行夹爪（`candleLight / gs_usb` USB2CAN） | 精准取放食材漏篮、锅内重捞与多路点出菜 |
+| 视觉传感器 | **Orbbec Gemini 305** 双目 3D 相机（眼在手安装于 `flange_link`） | 实时采集彩色画面进行手眼标定与 AprilTag 6D 位姿检测 |
+
+硬件资料与 SDK 说明见 [硬件资料](docs/hardware/)。
 
 ---
 
 ## 快速开始
 
-### 1. RDK X5 实机一键全栈启动
+### 1. RDK S100 实机一键全栈启动
 
-本仓库已合并 ROS 2 视觉检测工作区（[ros2_ws/src](ros2_ws/src/)）、手眼标定参数（[calib/config](calib/config/)）、底层控制调试后端（[hotpotos_backend](hotpotos_backend/)）以及 HotpotOS 调度与控制台（[hotpotos](hotpotos/)）。在板卡仓库根目录执行：
+本仓库已整合 ROS 2 检测包（[ros2_ws/src](ros2_ws/src/)）、手眼标定（[calib/config](calib/config/)）、底层控制/视觉后端（[hotpotos_backend](hotpotos_backend/)）及上层调度与前端控制台（[hotpotos](hotpotos/)）。在板卡仓库根目录执行：
 
 ```bash
-# 1) 一键拉起 USB-CAN + 相机 + AprilTag 检测 + 机械臂后端(:8770) + Task Manager + 点菜前端(:8000)
+# 一键拉起 USB-CAN + 相机 + AprilTag 检测 + 机械臂后端(:8770) + Task Manager + 点菜前端(:8000)
 ./start_all.sh
 
-# 2) 安全停止前端 / Task Manager / 机械臂后端（不发急停，保留相机和检测以便快速重启）
+# 安全停止前端 / Task Manager / 机械臂后端（不发急停，保留相机和检测以便快速重启）
 ./stop_all.sh
 
-# 3) 停止全部进程（含相机与检测节点）
+# 停止全部进程（含相机与检测节点）
 ./stop_all.sh --all
 ```
 
-启动后在局域网任意设备或板端全屏浏览器访问：
-- **点菜与 3D 数字孪生驾驶舱**：`http://<板卡IP>:8000`
-- **视觉视频流与机械臂底层调试台**：`http://<板卡IP>:8770`
+启动后访问：
+- **点菜操作与 3D 数字孪生驾驶舱**：`http://<板卡IP>:8000`
+- **视觉视频流与底层调试后台**：`http://<板卡IP>:8770`
 
-> 若使用 DeepSeek 对话模式，可在板端 `~/.env` 或项目 `.env` 中配置 `DEEPSEEK_API_KEY`。未配置密钥时系统会自动降级为本地规则演示陪聊，不影响主控和机械臂任务。
+> 如需启用 DeepSeek AI 陪聊，可在 `~/.env` 或项目 `.env` 配置 `DEEPSEEK_API_KEY`；未配置时自动无缝切换为本地规则陪聊模式。
 
 ### 2. 无硬件本机模拟模式
 
-在开发机上无需 ROS 2 与机械臂即可启动完整前端、计划队列、模拟 3D 机械臂推演及陪聊控制台：
+无需机械臂或 ROS 2，在开发机即可启动完整 UI、计划调度、动态 3D 孪生推演与 AI 对话：
 
 ```bash
 python3 -m hotpotos.console --mode mock --host 127.0.0.1 --port 8000
 ```
 
-浏览器打开 `http://127.0.0.1:8000` 即可体验点菜下单、动态 3D 孪生动画、到点提醒与 AI 对话。
+打开 `http://127.0.0.1:8000` 即可演示点菜下单、3D 动作推演与到点提醒。
 
-### 3. 展台小电脑常亮与 USB2CAN 守护配置（一次性部署）
+### 3. 展台小电脑常亮与 USB2CAN 守护部署（一次性）
 
 ```bash
-# 禁止 Ubuntu/GNOME/X11 自动休眠、息屏、锁屏与 WiFi 节能
+# 1) 禁止系统休眠、自动息屏、锁屏与 WiFi 节能
 sudo bash tools/disable_sleep.sh sunrise
 
-# 安装 USB2CAN 开机自检 + USB 热插拔自动识别 UP 守护服务
+# 2) 安装开机 CAN UP + USB 热插拔自动识别 USB2CAN 守护进程
 sudo install -m 0755 tools/can_up.sh /usr/local/bin/can_up.sh
 sudo install -m 0755 tools/can_watch.sh /usr/local/bin/can_watch.sh
 sudo install -m 0644 tools/hotpotos-can.service /etc/systemd/system/hotpotos-can.service
@@ -81,38 +122,36 @@ sudo udevadm control --reload-rules
 
 ---
 
-## 目录结构
+## 仓库目录导航
 
 | 路径 | 说明 |
 | --- | --- |
-| [start_all.sh](start_all.sh) / [stop_all.sh](stop_all.sh) | 实机全栈一键启停脚本（自动加载 ROS 2 环境、拉起服务并安全退出） |
-| [hotpotos/](hotpotos/) | 上层核心：点菜 Web 服务（[console.py](hotpotos/console.py)）、状态机规划器（[global_planner.py](hotpotos/global_planner.py)）、Task Manager（[task_manager.py](hotpotos/task_manager.py) / [real_task_manager.py](hotpotos/real_task_manager.py)）、遥测桥接（[telemetry.py](hotpotos/telemetry.py)）、陪聊（[chat.py](hotpotos/chat.py)）与前端页面（[hotpotos/web/](hotpotos/web/)） |
-| [hotpotos_backend/](hotpotos_backend/) | 机械臂底层伺服、PiPER SDK 直控动作服务、视觉视频流与静态点位调试接口（`:8770`） |
-| [ros2_ws/src/](ros2_ws/src/) | ROS 2 功能包（AprilTag 检测、相机与机械臂描述/MoveIt 配置、自定义消息） |
-| [config/](config/) | 运行配置：`menu_real.json`（默认两菜菜单）、`planner_real.yaml`（观测点/出菜路点/沥汤停顿）、`pot_targets.json`（左右锅位偏置）与姿态库 |
-| [tools/](tools/) | 硬件与系统工具：`can_up.sh`、`can_watch.sh`、systemd 服务与 udev 规则、`disable_sleep.sh` 等 |
-| [calibration/](calibration/) / [calib/](calib/) | 相机-机械臂手眼标定与标定参数文件 |
-| [tests/](tests/) | 单元测试套件（状态机、任务排程、菜单同步、锅位保持与复位、3D 遥测、陪聊模式） |
-| [docs/](docs/) | 架构设计、接入/调试手册、硬件资料与实测记录 |
+| [start_all.sh](start_all.sh) / [stop_all.sh](stop_all.sh) | 实机全栈一键启停脚本 |
+| [hotpotos/](hotpotos/) | 核心上层逻辑：Web 控制台（[console.py](hotpotos/console.py)）、状态机（[global_planner.py](hotpotos/global_planner.py)）、调度管理器（[task_manager.py](hotpotos/task_manager.py) / [real_task_manager.py](hotpotos/real_task_manager.py)）、URDF 遥测桥接（[telemetry.py](hotpotos/telemetry.py)）、陪聊（[chat.py](hotpotos/chat.py)）与前端页面（[hotpotos/web/](hotpotos/web/)） |
+| [hotpotos_backend/](hotpotos_backend/) | 直连 PiPER SDK 动作执行服务、相机推流与静态点位调试接口（`:8770`） |
+| [ros2_ws/src/](ros2_ws/src/) | ROS 2 工作区（AprilTag 检测、PiPER-X URDF/MoveIt 配置与自定义消息） |
+| [config/](config/) | 运行配置：`menu_real.json`（默认两菜配置）、`planner_real.yaml`（观测位/路点/沥汤停顿）、`pot_targets.json`（双锅位偏置）等 |
+| [tools/](tools/) | USB2CAN 脚本与 systemd/udev 守护配置、防休眠脚本等 |
+| [calibration/](calibration/) / [calib/](calib/) | 相机-机械臂手眼标定脚本与结果文件 |
+| [tests/](tests/) | 自动化单元测试套件（28 项核心测试用例） |
+| [docs/](docs/) | 架构文档、接手/调试手册与实验记录 |
 
 ---
 
-## 测试与当前状态
-
-运行单元测试：
+## 验证状态与后续拓展
 
 ```bash
 python3 -m unittest discover -s tests -v
 ```
 
-- **当前验证状态**：仓库单元测试（28 项）已验证状态机规划、沥汤停顿、队列保存/强制释放/复位、两菜菜单配置同步、3D 遥测桥接与双模式陪聊；RDK X5 现场已跑通冷锅下的取篮下锅、定时与多路点取出全流程，以及 USB2CAN 守护与防休眠配置。
-- **赛前实机复核项**：正式沸水热锅演示前需现场复测水汽条件下的 Tag 检测稳定性、锅口 `drip_pause_sec` 沥汤时长以及赛场灯光下的手动曝光/增益参数。
+- **已验证能力**：本地 28 项单元测试全部通过（覆盖状态机安全边界与沥汤停顿、锅槽占用保持/强删/初始化复位、两菜菜单配置同步、3D 遥测桥接与双模式对话）；RDK S100 实机已打通冷锅全流程取放/计时/多路点出菜、Web 3D 数字孪生实时联动、以及 USB2CAN 热插拔守护与防休眠配置。
+- **赛前实机复核项**：正式沸水热锅场景下确认水汽防雾条件下的 Tag 检测曝光参数及 `drip_pause_sec` 沥汤时长。
+- **后续演进方向**：结合端侧/云端视觉多模态模型与局部颜色直方图实现“无提前写死标签”的桌面食材自动辨识定名与烹饪时长推荐。
 
 ---
 
-## 相关文档
+## 文档索引
 
-- [文档总索引](docs/README.md)
-- [系统架构说明](docs/architecture/system.md)
-- [现场接手手册](docs/接手手册.md) · [ROS 2 调试页面说明](docs/调试页面.md) · [锅沿可达性验证](docs/锅沿验证.md)
+- [文档总索引](docs/README.md) · [系统架构说明](docs/architecture/system.md)
+- [现场接手手册](docs/接手手册.md) · [ROS 2 调试页面](docs/调试页面.md) · [锅沿验证记录](docs/锅沿验证.md)
 - 开发与实验记录：[单篮调度与模拟控制台](docs/development/basket-demo.md) · [仿真环境配置](docs/development/arm-simulation.md) · [基础环境测试](docs/experiments/basic-env-check.md)
