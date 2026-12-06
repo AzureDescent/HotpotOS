@@ -50,7 +50,7 @@ flowchart LR
   - [`GlobalPlanner`](hotpotos/global_planner.py)：严格校核帧时间戳（杜绝运动未停稳的陈旧帧误抓），执行 `DETECT → MOVE_TO_FOOD → GRAB → MOVE_TO_POT → RELEASE → RETURN` 与取出流程，内置 `retrieve_view_1 / retrieve_view_2` 双视角兜底、可配置 `drip_pause_sec` 沥汤停顿（默认 `2.0 s`）及多路点绕障出菜。
   - [`PotSlotScheduler`](hotpotos/real_task_manager.py)：按 `right` / `left` 优先级与 `config/pot_slots_state.json` 分配空锅槽、阻止同种食材重复占位，并将 `tag_offset_m` 在目标 Tag 局部坐标系右乘以保证垂直抬升。
   - [`TaskManager`](hotpotos/task_manager.py)：基于 SQLite 与文件锁提供任务去重与中断恢复保护。
-- **执行与调试后端（`:8770`）**：[`hotpotos_backend/server.py`](hotpotos_backend/server.py) 直连 `piper_sdk`（`1 Mbps` CAN）与相机推流，提供静态点位示教保存、渐进微倾避限（`auto_tilt`）及不触发伺服锁死的软停机制；同时保留 ROS 2 Action/Service 全套接口。
+- **执行与调试后端（`:8770`）**：[`hotpotos_backend/server.py`](hotpotos_backend/server.py) 直连 `piper_sdk`（`1 Mbps` CAN）与相机推流，提供静态点位示教保存、渐进微倾避限（`auto_tilt`）及不触发伺服锁死的软停机制；新增**非 CAN 模式即时安全中止**（防止切入示教后被循环指令抢回控制权）与**大扭角检索视角（`|J1| > 100°`）自动先回 Home 解缠防翻腕**；同时保留 ROS 2 Action/Service 全套接口。
 - **触屏驾驶舱与双端 3D 数字孪生（`:8000`）**：[`console.py`](hotpotos/console.py) 与前端 [`hotpotos/web/`](hotpotos/web/) 提供大按钮一体化点菜/计时看板（「🍲 一键下锅」、到点自动取出）、1-to-1 菜品-Tag 动态配置、HTTP-safe UUID 局域网兼容、以及双引擎 3D 孪生（[`arm_twin.js`](hotpotos/web/arm_twin.js) 在桌面浏览器渲染 11 部件 WebGL2 URDF 模型，在 ARM Linux 触屏端自动切换为带脏标记缓存的超轻量 3D 投影，保持操作流畅）。
 - **离线保底 + AI 陪聊（Bonus）**：所有在线大模型（VLM 识菜、`DeepSeek` 普通/话痨双模式桌边陪聊 [`chat.py`](hotpotos/chat.py)）均为体验增强模块；**无外网或无 API Key 时，核心机械臂取放、倒计时、本地规则陪聊均可在 RDK S100 完全离线运行**。
 
@@ -60,12 +60,12 @@ flowchart LR
 
 ### 3.1 赛前已有基础与现场 48H 新增
 
-本项目**未复用任何赛前项目模板、开源业务代码或官方 Demo**，开发过程仅参考地瓜机器人、松灵 PiPER-X 与奥比中光官方设备数据手册/说明书。全仓库共 **51 个 Git Commit**，边界如下：
+本项目**未复用任何赛前项目模板、开源业务代码或官方 Demo**，开发过程仅参考地瓜机器人、松灵 PiPER-X 与奥比中光官方设备数据手册/说明书。全仓库共 **58 个 Git Commit**，边界如下：
 
 | 阶段 | 范围说明 | 具体内容 |
 | --- | --- | --- |
 | **赛前准备** | 想法构思、设备借用申请、空仓骨架与物理基础物料 | 1. 赛前硬件申请：向赛事方与硬件赞助方申请借用 **RDK X5 + Orbbec Gemini 305 + 松灵 PiPER-X 6 轴机械臂**；<br>2. 仓库初始化与 2 个离线原型提交（`b65c574`、`7a3b905`、`bb4ae3f`）：工作空间检查脚本 `sim/check_workspace.py`、单篮模拟调度 `scheduler.py` 与模拟界面雏形；<br>3. 物理物料：家用电热火锅、提前 3 天 3D 打印的 3 个漏网结构件、实验室带来的 HDMI 触控屏、网购 AprilTag 贴纸及螺丝刀/线材等工具。 |
-| **黑客松现场 48H 新增** | **全部核心软件系统（48 commits）、结构支架与实机联调** | 1. **主控升级**：现场调试发现 RDK X5（8 GB 内存、USB 口与算力受限）无法流畅承载全栈与 Web 调试台，现场迁移至 **RDK S100 V1P1**；<br>2. **全栈软件从零搭建**：合入 `fatumfaith` 现场并行开发的 `HotPotter` 底层 ROS 2 栈（`001b4a7`），从零开发 `GlobalPlanner`、SQLite `TaskManager`、`hotpotos_backend` 直连执行后端、`PotSlotScheduler`、触屏控制台与 3D 数字孪生、GLM-4V / DeepSeek 多模态识菜与陪聊、`./start_all.sh` 一键启停与 USB2CAN 守护服务；<br>3. **手眼标定与结构件**：现场设计并 3D 打印相机垂直固定支架等结构件，现场粘贴 `23.4 mm` AprilTag，从零构建 `calibration/` 屏幕 3×2 AprilTag 多视角手眼标定与 BA 求解工具链。 |
+| **黑客松现场 48H 新增** | **全部核心软件系统（55 commits）、结构支架与实机联调** | 1. **主控升级**：现场调试发现 RDK X5（8 GB 内存、USB 口与算力受限）无法流畅承载全栈与 Web 调试台，现场迁移至 **RDK S100 V1P1**；<br>2. **全栈软件从零搭建**：合入 `fatumfaith` 现场并行开发的 `HotPotter` 底层 ROS 2 栈（`001b4a7`），从零开发 `GlobalPlanner`、SQLite `TaskManager`、`hotpotos_backend` 直连执行后端、`PotSlotScheduler`、触屏控制台与 3D 数字孪生、GLM-4V / DeepSeek 多模态识菜与陪聊、`./start_all.sh` 一键启停、USB2CAN 守护服务与非 CAN 退出安全中止（`1fb3ac2`）；<br>3. **手眼标定与结构件**：现场设计并 3D 打印相机垂直固定支架等结构件，现场粘贴 `23.4 mm` AprilTag，从零构建 `calibration/` 屏幕 3×2 AprilTag 多视角手眼标定与 BA 求解工具链。 |
 | **第三方开源组件** | 设备驱动与标准工具包（非业务模板） | `piper_sdk`（松灵机械臂 SDK）、`orbbec_camera`（奥比中光 ROS 2 驱动）、`MoveIt 2`、`easy_handeye2`、`agx_arm_description`（URDF/STL 模型）、`piper_x_gripper_moveit_config`、OpenCV AprilTag 检测。 |
 
 ### 3.2 团队成员与贡献分工
@@ -87,6 +87,10 @@ flowchart LR
 | 侧面视角 1（手眼垂直支架 + 漏网 Tag 夹取） | 侧面视角 2（多角度对位与工位调试） |
 | :---: | :---: |
 | ![侧面调试图1](docs/images/apriltag-pick-side-1.jpg) | ![侧面调试图2](docs/images/apriltag-pick-side-2.jpg) |
+
+| `:8000` 触屏控制台实机运行（点菜计时 + 3D 孪生 + 陪聊） | `:8770` 视觉与机械臂调试后台实机运行 |
+| :---: | :---: |
+| ![主控制台实机运行](docs/images/08-console-3d-twin-real-mode.png) | ![调试后台实机运行](docs/images/06-backend-realtime-tag-pose.png) |
 
 - **实机验证场景**：冷锅常温水 + 占位食材（1 号漏网为火腿肠，2 号漏网为橘子），统一采用 `23.4 mm` `tag25h9` 标签，电热火锅深约 `8–9 cm`，工位距离机械臂基座约 `20–30 cm`。
 - **实机运行性能**：

@@ -18,13 +18,13 @@
   <circle cx="30" cy="27" r="6.5" fill="#ef4444"/>
   <circle cx="52" cy="27" r="6.5" fill="#f59e0b"/>
   <circle cx="74" cy="27" r="6.5" fill="#22c55e"/>
-  <text x="490" y="32" text-anchor="middle" font-size="13" fill="#cbd5e1" font-weight="600">sunrise@rdk-s100:~/hotpotos — AI-Native 48H Sprint Log (51 Commits)</text>
+  <text x="490" y="32" text-anchor="middle" font-size="13" fill="#cbd5e1" font-weight="600">sunrise@rdk-s100:~/hotpotos — AI-Native 48H Sprint Log (58 Commits)</text>
 
   <!-- Command Prompt 1 -->
   <text x="28" y="80" font-size="13.5" fill="#38bdf8" font-weight="700">$</text>
   <text x="44" y="80" font-size="13.5" fill="#f8fafc">git log --summary --oneline | wc -l &amp;&amp; cat AI_WORKFLOW.txt</text>
 
-  <text x="28" y="106" font-size="12.5" fill="#4ade80">51 commits total  (0-24H 基础闭环 | 25-36H 优化+Bonus | 37-48H 休息压测筹备 | AI 80% / Human 20%)</text>
+  <text x="28" y="106" font-size="12.5" fill="#4ade80">58 commits total  (0-24H 基础闭环 | 25-36H 优化+Bonus | 37-48H 休息压测筹备 | AI 80% / Human 20%)</text>
   <text x="28" y="128" font-size="12.5" fill="#94a3b8">Tools: Codex + ChatGPT / Antigravity + Gemini  |  Context: AGENTS.md + docs/handover.md</text>
 
   <!-- Divider -->
@@ -39,7 +39,7 @@
   <text x="28" y="272" font-size="12.5" fill="#fb7185">4. [0c0be29 -&gt; 7b56dd4]  FIX: MoveIt vis + Right-multiply tag_offset_m in Tag local frame (+Z up)</text>
   <text x="28" y="296" font-size="12.5" fill="#fb7185">5. [18925d8 -&gt; 09bdf0b]  FIX: Tag swap/occlusion + VLM dark brighten + 1-tap swap + deepseek-flash</text>
   <text x="28" y="320" font-size="12.5" fill="#38bdf8">6. [bb82b32 -&gt; 001b4a7]  Hardware: RDK X5 -&gt; S100 | Bus04 USB3 | CAN Watchdog | Unified start_all.sh</text>
-  <text x="28" y="344" font-size="12.5" fill="#fb7185">7. [28111ae -&gt; 3705b2c]  FIX: HTTP makeId() + Disable SW WebGL on ARM -&gt; Dirty-flag 3D Canvas</text>
+  <text x="28" y="344" font-size="12.5" fill="#fb7185">7. [28111ae -&gt; 4c83a9f]  FIX: ARM 3D Canvas + 8 Evidence PNGs + Safety (non-CAN abort &amp; J1 unwrap)</text>
 
   <!-- Divider -->
   <line x1="28" y1="364" x2="952" y2="364" stroke="#334155" stroke-dasharray="4 4"/>
