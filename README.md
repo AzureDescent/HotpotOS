@@ -15,7 +15,7 @@
 - 沸腾锅内水面翻滚、位置变化，下锅与出锅路径容易与锅沿、桌边发生碰撞或触及关节限位；
 - 等锅间隙桌边操作必须**一眼看懂机械臂在干嘛、失败可安全恢复、且有桌边陪伴交互**。
 
-**HotpotOS（涮搭子）** 在一块 **RDK S100** 主控上端到端跑通 **“视觉定位 → 串行取放 → 锅槽分配与并行倒计时 → 锅内重识别与沥汤出菜 → 3D 数字孪生可视化 → AI 桌边陪聊”** 完整闭环，无须外接工控机或 PC。
+**HotpotOS（涮搭子）** 在一块 **RDK S100** 主控上端到端跑通 **“AI 视觉识菜定名 → AprilTag 空间定位 → 串行取放 → 锅槽分配与并行倒计时 → 锅内重识别与沥汤出菜 → 3D 数字孪生可视化 → AI 桌边陪聊”** 完整闭环，无须外接工控机或 PC。
 
 ---
 
@@ -38,7 +38,8 @@
 - 专为全屏触控展台打造的单屏双栏界面（`:8000`），通过 `/api/telemetry` 与板端 STL 网格直传，在浏览器原生 **WebGL2** 中亚像素级同步渲染 **PiPER-X 与两指夹爪 11 个真实 URDF 模型部件**、目标虚影、TCP 运动尾迹。
 - 同屏实时叠加 **眼在手相机 FOV 扫描视锥**、**AprilTag 3D 识别点与毫米坐标**、**火锅双区全息环** 及 **六轴关节极限预警条**（[arm_twin.js](hotpotos/web/arm_twin.js)），支持触屏单指拖转、双指缩放与一键全屏放大。
 
-### 5. AI 火锅搭子 & 展台级高可靠运维
+### 5. GLM-4V 识菜 + DeepSeek 陪聊双 AI 协作 & 展台高可靠运维
+- **GLM-4V 视觉大模型自动识菜闭环**：前端一键触发识菜后，系统自动驱动机械臂切至 `food_view` 观测位抓拍桌面菜篮画面并关联 AprilTag 检测结果，由多模态大模型（`glm-4v-flash`，[food_vision.py](hotpotos/food_vision.py)）识别不同食材颜色/外观、自动匹配对应 `Tag ID`、名称与推荐涮煮秒数，经预览弹窗确认后实时刷新菜单与调度器。
 - **DeepSeek 双模式桌边陪聊**：支持「普通模式 / 话痨模式」及快捷提问（[chat.py](hotpotos/chat.py)），实时读取状态快照播报进度、食材涮法与异常排查指引；无密钥时自动降级本地规则引擎，断网不宕机。
 - **现场防翻车工程护栏**：内置 SQLite 任务恢复锁（[task_manager.py](hotpotos/task_manager.py)）、前端`初始化清空`/`强制删除`/强刷按钮、USB2CAN 开机自检+热插拔检测守护服务（`hotpotos-can.service`），以及展台防休眠防息屏一键脚本（[disable_sleep.sh](tools/disable_sleep.sh)）。
 
@@ -48,6 +49,7 @@
 
 ```mermaid
 flowchart LR
+  V["GLM-4V 拍照识菜<br/>(自动绑定 Tag 与秒数)"] -.-> A
   A["触屏选菜与编排"] --> B["观察锅标 & 食材 Tag<br/>(时间戳校核)"]
   B --> C["抓取食材并按优先级<br/>放入空闲锅槽"]
   C --> D["机械臂回位<br/>启动单菜独立倒计时"]
@@ -92,7 +94,7 @@ flowchart LR
 - **点菜操作与 3D 数字孪生驾驶舱**：`http://<板卡IP>:8000`
 - **视觉视频流与底层调试后台**：`http://<板卡IP>:8770`
 
-> 如需启用 DeepSeek AI 陪聊，可在 `~/.env` 或项目 `.env` 配置 `DEEPSEEK_API_KEY`；未配置时自动无缝切换为本地规则陪聊模式。
+> 如需启用视觉识菜与 AI 陪聊，可在 `~/.env` 或项目 `.env` 配置 `GLM_API_KEY` 与 `DEEPSEEK_API_KEY`；未配置时陪聊自动无缝切换为本地规则模式。
 
 ### 2. 无硬件本机模拟模式
 
@@ -127,13 +129,13 @@ sudo udevadm control --reload-rules
 | 路径 | 说明 |
 | --- | --- |
 | [start_all.sh](start_all.sh) / [stop_all.sh](stop_all.sh) | 实机全栈一键启停脚本 |
-| [hotpotos/](hotpotos/) | 核心上层逻辑：Web 控制台（[console.py](hotpotos/console.py)）、状态机（[global_planner.py](hotpotos/global_planner.py)）、调度管理器（[task_manager.py](hotpotos/task_manager.py) / [real_task_manager.py](hotpotos/real_task_manager.py)）、URDF 遥测桥接（[telemetry.py](hotpotos/telemetry.py)）、陪聊（[chat.py](hotpotos/chat.py)）与前端页面（[hotpotos/web/](hotpotos/web/)） |
+| [hotpotos/](hotpotos/) | 核心上层逻辑：Web 控制台（[console.py](hotpotos/console.py)）、状态机（[global_planner.py](hotpotos/global_planner.py)）、调度管理器（[task_manager.py](hotpotos/task_manager.py) / [real_task_manager.py](hotpotos/real_task_manager.py)）、URDF 遥测桥接（[telemetry.py](hotpotos/telemetry.py)）、GLM 识菜（[food_vision.py](hotpotos/food_vision.py)）、陪聊（[chat.py](hotpotos/chat.py)）与前端页面（[hotpotos/web/](hotpotos/web/)） |
 | [hotpotos_backend/](hotpotos_backend/) | 直连 PiPER SDK 动作执行服务、相机推流与静态点位调试接口（`:8770`） |
 | [ros2_ws/src/](ros2_ws/src/) | ROS 2 工作区（AprilTag 检测、PiPER-X URDF/MoveIt 配置与自定义消息） |
 | [config/](config/) | 运行配置：`menu_real.json`（默认两菜配置）、`planner_real.yaml`（观测位/路点/沥汤停顿）、`pot_targets.json`（双锅位偏置）等 |
 | [tools/](tools/) | USB2CAN 脚本与 systemd/udev 守护配置、防休眠脚本等 |
 | [calibration/](calibration/) / [calib/](calib/) | 相机-机械臂手眼标定脚本与结果文件 |
-| [tests/](tests/) | 自动化单元测试套件（28 项核心测试用例） |
+| [tests/](tests/) | 自动化单元测试套件（33 项核心测试用例） |
 | [docs/](docs/) | 架构文档、接手/调试手册与实验记录 |
 
 ---
@@ -144,9 +146,9 @@ sudo udevadm control --reload-rules
 python3 -m unittest discover -s tests -v
 ```
 
-- **已验证能力**：本地 28 项单元测试全部通过（覆盖状态机安全边界与沥汤停顿、锅槽占用保持/强删/初始化复位、两菜菜单配置同步、3D 遥测桥接与双模式对话）；RDK S100 实机已打通冷锅全流程取放/计时/多路点出菜、Web 3D 数字孪生实时联动、以及 USB2CAN 热插拔守护与防休眠配置。
+- **已验证能力**：本地 33 项单元测试全部通过（覆盖状态机安全边界与沥汤停顿、GLM 识菜过滤与映射、锅槽占用保持/强删/初始化复位、两菜菜单配置同步、3D 遥测桥接与双模式对话）；RDK S100 实机已打通冷锅全流程取放/计时/多路点出菜、Web 3D 数字孪生实时联动、以及 USB2CAN 热插拔守护与防休眠配置。
 - **赛前实机复核项**：正式沸水热锅场景下确认水汽防雾条件下的 Tag 检测曝光参数及 `drip_pause_sec` 沥汤时长。
-- **后续演进方向**：结合端侧/云端视觉多模态模型与局部颜色直方图实现“无提前写死标签”的桌面食材自动辨识定名与烹饪时长推荐。
+- **后续演进方向**：端侧 NPU 离线多模态食材识别、蒸汽抗雾与汤温传感联动自动控火。
 
 ---
 
