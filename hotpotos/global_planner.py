@@ -43,13 +43,19 @@ class PlannerConfig:
     motion_timeout_sec: float = 15.0
     detect_timeout_sec: float = 5.0
     serve_pose_joints_rad: Joints | None = None
+    serve_waypoints_joints_rad: tuple[Joints, ...] = ()
     retrieve_lift_m: float = 0.09
     retrieve_view_joints_rad: tuple[Joints, ...] = ()
 
     def __post_init__(self):
         if type(self.pot_tag_id) is not int or self.pot_tag_id < 0:
             raise ValueError("pot_tag_id must be a nonnegative integer")
-        for joints in (self.pot_view_joints_rad, self.food_view_joints_rad, *self.retrieve_view_joints_rad):
+        for joints in (
+            self.pot_view_joints_rad,
+            self.food_view_joints_rad,
+            *self.retrieve_view_joints_rad,
+            *self.serve_waypoints_joints_rad,
+        ):
             if len(joints) != 6 or not all(map(math.isfinite, joints)):
                 raise ValueError("each observation pose requires six joint angles in radians")
         if self.serve_pose_joints_rad is not None:
@@ -275,10 +281,15 @@ class GlobalPlanner:
             enter("LIFT_FROM_POT")
             self.control.execute_waypoints((above_food,), frame="base", **move)
 
-            enter("MOVE_TO_SERVE")
-            if cfg.serve_pose_joints_rad is not None:
-                self.control.move_joints(cfg.serve_pose_joints_rad, **move)
+            serve_wps = cfg.serve_waypoints_joints_rad or (
+                (cfg.serve_pose_joints_rad,) if cfg.serve_pose_joints_rad is not None else ()
+            )
+            if serve_wps:
+                for idx, wp_joints in enumerate(serve_wps):
+                    enter("MOVE_TO_SERVE", f"wp_{idx + 1}_of_{len(serve_wps)}" if len(serve_wps) > 1 else None)
+                    self.control.move_joints(wp_joints, **move)
             else:
+                enter("MOVE_TO_SERVE")
                 self.control.go_home(**move)
 
             enter("RELEASE")

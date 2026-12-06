@@ -128,6 +128,12 @@ def _load_config(path: Path) -> tuple[PlannerConfig, dict, list[int]]:
     raw = yaml.safe_load(path.read_text(encoding="utf-8"))
     serve_raw = raw.get("serve_pose_joints_rad")
     serve_joints = tuple(float(v) for v in serve_raw) if isinstance(serve_raw, list) and len(serve_raw) == 6 else None
+    serve_wps_raw = raw.get("serve_waypoints_joints_rad")
+    serve_wps: list[tuple[float, float, float, float, float, float]] = []
+    if isinstance(serve_wps_raw, list):
+        for wp in serve_wps_raw:
+            if isinstance(wp, list) and len(wp) == 6:
+                serve_wps.append(tuple(float(v) for v in wp))
     ret_views: list[tuple[float, float, float, float, float, float]] = []
     for key in ("retrieve_view_1_joints_rad", "retrieve_view_2_joints_rad"):
         vr = raw.get(key)
@@ -150,6 +156,7 @@ def _load_config(path: Path) -> tuple[PlannerConfig, dict, list[int]]:
         motion_timeout_sec=float(raw.get("motion_timeout_sec", 20.0)),
         detect_timeout_sec=float(raw.get("detect_timeout_sec", 5.0)),
         serve_pose_joints_rad=serve_joints,
+        serve_waypoints_joints_rad=tuple(serve_wps),
         retrieve_lift_m=float(raw.get("retrieve_lift_m", 0.09)),
         retrieve_view_joints_rad=tuple(ret_views),
     )
