@@ -73,12 +73,14 @@ def extract_json_payload(text: str) -> dict[str, Any]:
     raise ValueError(f"无法解析模型返回的 JSON：{cleaned[:200]}")
 
 
-def _coerce_cook_seconds(value: Any, default: int = 20) -> int:
+def _coerce_cook_seconds(value: Any, default: int = 15) -> int:
     try:
         if isinstance(value, bool):
             return default
         sec = int(round(float(value)))
     except (TypeError, ValueError):
+        return default
+    if sec <= 0:
         return default
     return max(1, min(3600, sec))
 
@@ -183,8 +185,9 @@ def build_glm_messages(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
         "严格要求：\n"
         "1. 只返回纯 JSON 对象，不要包含任何额外解释或 Markdown 代码块。\n"
         "2. 只输出给定 tag_id 列表中的标签，不要编造不存在的 tag_id。\n"
-        "3. 菜名简洁自然（2-8个中文字，例如：肥牛卷、毛肚、虾滑、土豆片、生菜、蟹柳、冻豆腐、藕片、金针菇等）；若画面里是道具/方块/无法辨认，也请如实简洁命名并给默认 15-30 秒。\n"
-        "4. 返回格式必须严格为：\n"
+        "3. 菜名简洁自然（2-8个中文字，例如：肥牛卷、毛肚、虾滑、土豆片、生菜、蟹柳、冻豆腐、藕片、金针菇等）；若画面里是水果/零食/道具等非典型火锅食材，也请如实简洁命名。\n"
+        "4. cook_seconds 推荐在 10 到 300 秒之间（整数）：常见火锅食材按真实口感推荐（如毛肚 12s、肥牛 15s、生菜 15s、土豆片 90s、丸子 180s）；若是水果或演示道具等通常无需久煮的物品，请给 10-15 秒的演示时长并在 reason 中说明，不要返回 0 秒。\n"
+        "5. 返回格式必须严格为：\n"
         '{"items":[{"food_tag_id":0,"name":"肥牛卷","cook_seconds":15,"reason":"薄切牛肉变色即熟"}]}'
     )
 
