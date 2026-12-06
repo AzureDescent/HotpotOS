@@ -113,17 +113,18 @@ const draft = [];
 const stageLabels = {
   DETECT: "检测", MOVE_TO_FOOD: "移向食材", GRAB: "夹取",
   MOVE_TO_POT: "移向锅位", RELEASE: "释放", RETURN: "回位",
-  OPEN_GRIPPER: "张开夹爪", MOVE_TO_POT_FOOD: "移向锅内滤网", LIFT_FROM_POT: "抬离锅口", MOVE_TO_SERVE: "移向出菜位",
+  OPEN_GRIPPER: "张开夹爪", MOVE_TO_POT_FOOD: "移向锅内滤网", LIFT_FROM_POT: "抬离锅口", MOVE_TO_SERVE: "移向出菜路径",
+  DETECT_STORAGE: "识别收纳基准", MOVE_TO_STORAGE: "移向收纳位放下",
 };
 const subStageLabels = {
-  look_at_pot: "观察锅位", look_at_food: "观察食材", return_from_detection: "结束观测并回位",
+  look_at_pot: "观察锅位", look_at_food: "观察食材", look_at_storage: "观察墙面 Tag 0", return_from_detection: "结束观测并回位",
   retrieve_view_1: "观察锅内 (视角1)", retrieve_view_2: "观察锅内 (视角2)",
   drip: "锅口沥汤", retreat: "撤离锅位", go_home: "回零位",
 };
 const PLACE_STAGES = ["DETECT", "MOVE_TO_FOOD", "GRAB", "MOVE_TO_POT", "RELEASE", "RETURN"];
 const RETRIEVE_STAGES = [
   "DETECT", "OPEN_GRIPPER", "MOVE_TO_POT_FOOD", "GRAB",
-  "LIFT_FROM_POT", "MOVE_TO_SERVE", "RELEASE", "RETURN",
+  "LIFT_FROM_POT", "MOVE_TO_SERVE", "DETECT_STORAGE", "MOVE_TO_STORAGE", "RELEASE", "RETURN",
 ];
 const SUB_STAGE_FRACTIONS = {
   look_at_pot: 0.2,

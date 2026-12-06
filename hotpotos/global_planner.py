@@ -48,6 +48,10 @@ class PlannerConfig:
     retrieve_lift_m: float = 0.09
     retrieve_view_joints_rad: tuple[Joints, ...] = ()
     drip_pause_sec: float = 0.0
+    storage_tag_id: int = 0
+    storage_view_joints_rad: Joints | None = None
+    storage_tag_to_release: Pose | None = None
+    storage_above_z_m: float = 0.09
 
     def __post_init__(self):
         if type(self.pot_tag_id) is not int or self.pot_tag_id < 0:
@@ -63,7 +67,15 @@ class PlannerConfig:
         if self.serve_pose_joints_rad is not None:
             if len(self.serve_pose_joints_rad) != 6 or not all(map(math.isfinite, self.serve_pose_joints_rad)):
                 raise ValueError("serve_pose_joints_rad requires six joint angles in radians")
-        durations_and_clearance = (self.motion_timeout_sec, self.detect_timeout_sec, self.clearance_m, self.retrieve_lift_m)
+        if self.storage_view_joints_rad is not None:
+            if len(self.storage_view_joints_rad) != 6 or not all(map(math.isfinite, self.storage_view_joints_rad)):
+                raise ValueError("storage_view_joints_rad requires six joint angles in radians")
+        if type(self.storage_tag_id) is not int or self.storage_tag_id < 0:
+            raise ValueError("storage_tag_id must be a nonnegative integer")
+        durations_and_clearance = (
+            self.motion_timeout_sec, self.detect_timeout_sec, self.clearance_m,
+            self.retrieve_lift_m, self.storage_above_z_m,
+        )
         if not all(math.isfinite(value) and value > 0 for value in durations_and_clearance):
             raise ValueError("timeouts and clearance must be positive and finite")
         if not 0 < self.speed_ratio <= 0.5:
@@ -300,15 +312,37 @@ class GlobalPlanner:
                         self.control.move_joints(wp_joints, settle_sec=0.0, **move)
                     except TypeError:
                         self.control.move_joints(wp_joints, **move)
-            else:
+            elif cfg.storage_view_joints_rad is None or cfg.storage_tag_to_release is None:
                 enter("MOVE_TO_SERVE")
                 self.control.go_home(**move)
+
+            above_storage: Pose | None = None
+            if cfg.storage_view_joints_rad is not None and cfg.storage_tag_to_release is not None:
+                enter("DETECT_STORAGE", "look_at_storage")
+                storage_base = self._observe(
+                    cfg.storage_tag_id,
+                    cfg.storage_view_joints_rad,
+                    f"收纳基准 {cfg.storage_tag_id}",
+                    move,
+                )
+                storage_release = compose_poses(storage_base, cfg.storage_tag_to_release)
+                above_storage = _at_height(
+                    storage_release,
+                    storage_release.position_m[2] + cfg.storage_above_z_m,
+                )
+                enter("MOVE_TO_STORAGE")
+                self.control.execute_waypoints(
+                    (above_storage, storage_release), frame="base_storage", **move
+                )
 
             enter("RELEASE")
             self.control.gripper(closed=False, timeout_sec=cfg.motion_timeout_sec)
             if on_retrieved is not None:
                 on_retrieved(food_tag_id)
 
+            if above_storage is not None:
+                enter("RETURN", "retreat")
+                self.control.execute_waypoints((above_storage,), frame="base", **move)
             enter("RETURN", "go_home")
             self.control.go_home(**move)
         except PlannerError as error:
