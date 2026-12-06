@@ -267,7 +267,7 @@ class BackendConfigStore:
         "transit_speed_pct": 45,
         "grasp_z_m": 0.03,
         "pre_z_m": 0.02,
-        "lift_z_m": 0.04,
+        "lift_z_m": 0.09,
         "pot_above_z_m": 0.09,
         "place_z_m": 0.0,
         "open_mm": 75.0,
@@ -1944,7 +1944,7 @@ class HotpotOSBackend(Node):
                 td_rpy = tuple(float(v) for v in cfg.get("ros_topdown_rpy_deg", [180.0, 0.0, 0.0]))
                 grasp_z = float(cfg.get("grasp_z_m", 0.03))
                 pre_z = float(cfg.get("pre_z_m", 0.02))
-                lift_z = float(cfg.get("lift_z_m", 0.04))
+                lift_z = float(cfg.get("lift_z_m", 0.09))
                 pot_above_z = float(cfg.get("pot_above_z_m", 0.09))
                 place_z = float(cfg.get("place_z_m", 0.0))
                 open_mm = float(cfg.get("open_mm", 75.0))
