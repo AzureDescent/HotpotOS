@@ -26,7 +26,6 @@ from urllib.parse import parse_qs, urlparse
 
 import cv2
 import numpy as np
-from scipy.optimize import least_squares
 try:
     from hotpotter_arm.hardware_devices import can_interface
 except ImportError:
@@ -1049,7 +1048,7 @@ class HotpotOSBackend(Node):
                 f"自动使能 CAN 失败（当前模式：{CTRL_MODE_NAMES.get(cm2, hex(cm2))}，使能 {en_cnt2}/6，状态：{ARM_STATUS_NAMES.get(ast2, hex(ast2))}），请先取消示教或检查物理急停！"
             )
 
-    # PiPER-X 物理关节限位（度），防止示教误差（如 J2=-1.6°）导致到位卡死或逆解超限
+    # PiPER-X 物理关节限位（度），防止示教误差（如 J2=-1.6°）导致到位卡死或后续 EndPoseCtrl 超限
     JOINT_LIMITS_DEG = (
         (-149.0, 149.0),
         (0.5, 179.0),
@@ -1058,80 +1057,6 @@ class HotpotOSBackend(Node):
         (-88.0, 88.0),
         (-169.0, 169.0),
     )
-
-    # PiPER-X URDF 精确运动学（与实机固件实测误差 < 0.3mm / 0.01°），用于离线有界逆解 + 纯 JointCtrl
-    _URDF_CONST_T = tuple(
-        make_T_rpy_deg(xyz, tuple(math.degrees(a) for a in rpy))
-        for xyz, rpy in (
-            ((0.0, 0.0, 0.123), (0.0, 0.0, math.pi)),
-            ((0.0, 0.0, 0.0), (-math.pi / 2.0, -3.005806, -math.pi)),
-            ((0.28503, 0.0, 0.0), (0.0, 0.0, 2.8380798)),
-            ((0.27364, 0.0, 0.0), (0.0, 0.0, 0.0806342)),
-            ((0.07466, 0.0, 0.0), (-math.pi / 2.0, math.pi / 2.0, 0.0)),
-            ((0.0, -0.035, 0.0), (math.pi / 2.0, 0.0, 0.0)),
-        )
-    )
-    _IK_LO_RAD = np.radians([-148.0, 1.0, -168.0, -86.0, -86.0, -168.0])
-    _IK_HI_RAD = np.radians([148.0, 178.0, -1.0, 86.0, 86.0, 168.0])
-
-    @classmethod
-    def _piper_fk_T(cls, q_rad: np.ndarray) -> np.ndarray:
-        T = np.eye(4, dtype=float)
-        for Tc, ang in zip(cls._URDF_CONST_T, q_rad):
-            c, s = math.cos(float(ang)), math.sin(float(ang))
-            Rz = np.array(
-                [[c, -s, 0.0, 0.0], [s, c, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]],
-                dtype=float,
-            )
-            T = T @ Tc @ Rz
-        return T
-
-    @classmethod
-    def _solve_flange_ik(
-        cls,
-        T_base_flange: np.ndarray,
-        seed_deg: list[float] | None = None,
-    ) -> tuple[list[float], float, float] | None:
-        """离线有界逆解：严格在安全关节限位内求解最贴近当前姿态的 6 轴关节角，彻底替代固件笛卡尔 EndPoseCtrl。"""
-        p_tgt = T_base_flange[:3, 3]
-        R_tgt = T_base_flange[:3, :3]
-        j1_hint = math.degrees(math.atan2(float(p_tgt[1]), float(p_tgt[0])))
-        seeds: list[np.ndarray] = []
-        if seed_deg is not None and len(seed_deg) == 6:
-            seeds.append(np.clip(np.radians(seed_deg), cls._IK_LO_RAD, cls._IK_HI_RAD))
-        seeds.append(np.clip(np.radians([j1_hint, 65.0, -55.0, 55.0, 0.0, 0.0]), cls._IK_LO_RAD, cls._IK_HI_RAD))
-        seeds.append(np.clip(np.radians([j1_hint, 85.0, -80.0, 75.0, 0.0, 0.0]), cls._IK_LO_RAD, cls._IK_HI_RAD))
-
-        ref_q = seeds[0]
-        best: tuple[list[float], float, float, float] | None = None
-        for sd in seeds:
-            def _residual(q: np.ndarray) -> np.ndarray:
-                T = cls._piper_fk_T(q)
-                ep = (T[:3, 3] - p_tgt) * 1000.0
-                er = (T[:3, :3] - R_tgt).ravel() * 45.0
-                reg = (q - ref_q) * 0.25
-                return np.concatenate([ep, er, reg])
-
-            sol = least_squares(
-                _residual,
-                sd,
-                bounds=(cls._IK_LO_RAD, cls._IK_HI_RAD),
-                max_nfev=80,
-                xtol=1e-5,
-                ftol=1e-5,
-            )
-            T_sol = cls._piper_fk_T(sol.x)
-            pos_err = float(np.linalg.norm(T_sol[:3, 3] - p_tgt) * 1000.0)
-            rot_err = rot_err_deg(T_sol[:3, :3], R_tgt)
-            if pos_err <= 2.5 and rot_err <= 2.5:
-                jump = float(np.max(np.abs(sol.x - ref_q)))
-                if best is None or jump < best[3]:
-                    best = ([float(v) for v in np.degrees(sol.x)], pos_err, rot_err, jump)
-                    if jump < math.radians(65.0):
-                        break
-        if best is None:
-            return None
-        return best[0], best[1], best[2]
 
     def _move_joints_direct(self, target_deg: list[float], speed_pct: int, timeout_s: float = 20.0) -> None:
         self._ensure_can_ready()
@@ -1156,11 +1081,6 @@ class HotpotOSBackend(Node):
             with self._lock:
                 cur = list(self._joints_deg)
                 ast = self._arm_status
-                cm = self._ctrl_mode
-            if cm != 0x01:
-                raise RuntimeError(
-                    f"机械臂已退出 CAN 控制模式（当前：{CTRL_MODE_NAMES.get(cm, hex(cm))}），任务已立即安全中止"
-                )
             if ast != 0x00:
                 if ast in (0x02, 0x03, 0x04):
                     self._soft_clear_ik_error()
@@ -1169,20 +1089,21 @@ class HotpotOSBackend(Node):
                 err = max(abs(cur[i] - target_deg[i]) for i in range(6))
                 delta = max(abs(cur[i] - prev_cur[i]) for i in range(6)) if prev_cur else 999.0
                 prev_cur = cur
-                if err <= 1.0 and delta <= 0.15:
+                if err <= 0.8 and delta <= 0.12:
                     stable_ticks += 1
-                    if stable_ticks >= 2:
+                    if stable_ticks >= 4:
                         return
                 else:
                     stable_ticks = 0
-                if err <= 2.2 and delta <= 0.10:
+                if err <= 2.0 and delta <= 0.08:
                     settled_loose_ticks += 1
-                    if settled_loose_ticks >= 5:
+                    if settled_loose_ticks >= 10:
                         return
                 else:
                     settled_loose_ticks = 0
-            # 仅补发 JointCtrl，不再重复发 MotionCtrl_2（防止把已切入示教的机械臂强行拉回 CAN 抢控制权）
+            # 周期补发防丢包
             with self._can_lock:
+                self.piper.MotionCtrl_2(0x01, 0x01, spd, 0x00)
                 self.piper.JointCtrl(*cmd)
             time.sleep(0.08)
         raise TimeoutError(f"关节直达超时（>{timeout_s:.0f}s）")
@@ -1207,9 +1128,8 @@ class HotpotOSBackend(Node):
         speed_pct: int,
         timeout_s: float = 15.0,
         auto_tilt: bool = True,
-        settle_s: float = 0.08,
     ) -> None:
-        """把目标指尖（tcp_link）位姿换算为法兰位姿，离线求解有界关节角后全程走纯 JointCtrl (MOVE J)，彻底禁用笛卡尔 EndPoseCtrl！"""
+        """把目标指尖（tcp_link）位姿换算为法兰位姿，直接发给 PiPER EndPoseCtrl；遇 J4/逆解超限时自动向外微倾重试。"""
         self._ensure_can_ready()
         x, y, z = tcp_xyz_m
         if z < self.min_z_m:
@@ -1219,61 +1139,75 @@ class HotpotOSBackend(Node):
 
         base_T_tcp = make_T_rpy_deg(tcp_xyz_m, tcp_rpy_deg)
         spd = max(1, min(50, int(speed_pct)))
-        with self._lock:
-            cur_seed = list(self._joints_deg) if len(self._joints_deg) == 6 else None
-
-        # 离线在安全关节限位内搜索最小微倾角，零硬件试错、不触发固件 TARGET_EXCEED_LIMIT、不走笛卡尔
+        # 更细步进的微倾序列：始终找到避开 J4 限位的最小倾角，尽量保持滤网竖直
         tilts = [0.0, 5.0, 10.0, 14.0, 18.0, 22.0, 28.0, 35.0, -10.0, -18.0] if auto_tilt else [0.0]
-        chosen_q: list[float] | None = None
-        chosen_tilt = 0.0
-        for tilt_deg in tilts:
+
+        for ti, tilt_deg in enumerate(tilts):
             T_base_tcp = self._tilt_tcp_T_outward(base_T_tcp, tilt_deg)
             T_base_flange = T_base_tcp @ self.T_tcp_flange
-            solved = self._solve_flange_ik(T_base_flange, seed_deg=cur_seed)
-            if solved is not None:
-                chosen_q, _perr, _rerr = solved
-                chosen_tilt = tilt_deg
-                break
+            fx, fy, fz = [float(v) for v in T_base_flange[:3, 3]]
+            fr, fp, fyaw = rot_to_rpy_rad(T_base_flange[:3, :3])
 
-        if chosen_q is None:
-            raise RuntimeError(
-                f"离线关节逆解无可行解（目标 {[round(v*1000,1) for v in tcp_xyz_m]}mm 超出可达范围或关节限位），已安全拒绝执行"
-            )
+            X = int(round(fx * M_TO_UM))
+            Y = int(round(fy * M_TO_UM))
+            Z = int(round(fz * M_TO_UM))
+            RX = int(round(fr * RAD_TO_DEG1000))
+            RY = int(round(fp * RAD_TO_DEG1000))
+            RZ = int(round(fyaw * RAD_TO_DEG1000))
 
-        if abs(chosen_tilt) > 1e-3:
-            self._log_task(f"[离线关节逆解] 自动微倾 {chosen_tilt:+.0f}° 解算成功 -> {[round(v,1) for v in chosen_q]}° (纯 JointCtrl)")
-        self._move_joints_direct(chosen_q, spd, timeout_s=timeout_s)
-        if settle_s > 0.0:
-            time.sleep(settle_s)
+            with self._can_lock:
+                self.piper.MotionCtrl_2(0x01, 0x00, spd, 0x00)
+                self.piper.EndPoseCtrl(X, Y, Z, RX, RY, RZ)
+
+            t0 = time.monotonic()
+            ik_rejected = False
+            last_ast = 0x00
+            while time.monotonic() - t0 < timeout_s:
+                if self._cancel_event.is_set():
+                    raise RuntimeError("任务已被安全中断")
+                with self._lock:
+                    cur_T = self._flange_T
+                    ast = self._arm_status
+                if ast != 0x00:
+                    last_ast = ast
+                    if ast in (0x02, 0x03, 0x04):
+                        self._soft_clear_ik_error()
+                        ik_rejected = True
+                        break
+                    raise RuntimeError(f"机械臂状态异常：{ARM_STATUS_NAMES.get(ast, hex(ast))}")
+                if cur_T is not None:
+                    dist_mm = float(np.linalg.norm(cur_T[:3, 3] - T_base_flange[:3, 3]) * 1000.0)
+                    r_err = rot_err_deg(cur_T[:3, :3], T_base_flange[:3, :3])
+                    if dist_mm <= 4.0 and r_err <= 3.0:
+                        if abs(tilt_deg) > 1e-3:
+                            self._log_task(f"[自动微倾] 已以向外微倾 {tilt_deg:+.0f}° 顺利到达目标（避开 J4 限位）")
+                        time.sleep(0.25)
+                        return
+                with self._can_lock:
+                    self.piper.MotionCtrl_2(0x01, 0x00, spd, 0x00)
+                    self.piper.EndPoseCtrl(X, Y, Z, RX, RY, RZ)
+                time.sleep(0.08)
+
+            if ik_rejected:
+                if ti + 1 < len(tilts):
+                    self._log_task(
+                        f"[自动微倾] 倾角 {tilt_deg:+.0f}° 触发 {ARM_STATUS_NAMES.get(last_ast, hex(last_ast))}，"
+                        f"已原地软清错，自动尝试 {tilts[ti + 1]:+.0f}°..."
+                    )
+                    continue
+                raise RuntimeError(
+                    f"机械臂状态异常：{ARM_STATUS_NAMES.get(last_ast, hex(last_ast))}（已尝试全部微倾角仍超限，已原地软清错保持使能）"
+                )
+            raise TimeoutError(f"末端位姿直达超时（>{timeout_s:.0f}s，请确认目标在可达范围内）")
 
     def _set_gripper_direct(self, width_mm: float, effort: float = 0.6) -> None:
         self._ensure_can_ready()
         w_mm = max(0.0, min(self.gripper_max_mm, float(width_mm)))
-        with self._lock:
-            cur_mm = self._gripper_mm
-        # 已在目标开合宽度附近（±3mm）直接返回，避免无意义等待
-        if abs(cur_mm - w_mm) <= 3.0:
-            return
         eff = int(round(max(0.1, min(1.0, float(effort))) * 2000.0))
         with self._can_lock:
             self.piper.MotionCtrl_2(0x01, 0x01, self.speed_pct, 0x00)
             self.piper.GripperCtrl(int(round(w_mm * 1000.0)), eff, 0x01, 0x00)
-        t0 = time.monotonic()
-        prev_mm = cur_mm
-        still_ticks = 0
-        while time.monotonic() - t0 < 0.50:
-            time.sleep(0.04)
-            with self._lock:
-                now_mm = self._gripper_mm
-            if abs(now_mm - w_mm) <= 3.0:
-                return
-            if time.monotonic() - t0 >= 0.18 and abs(now_mm - prev_mm) <= 0.4:
-                still_ticks += 1
-                if still_ticks >= 2:
-                    return
-            else:
-                still_ticks = 0
-            prev_mm = now_mm
+        time.sleep(0.6)
 
     def _detect_tag_base_T(self, tag_id: int, timeout_s: float = 8.0) -> np.ndarray:
         if not self.det_cli.wait_for_service(timeout_sec=2.0):
@@ -1941,15 +1875,14 @@ class HotpotOSBackend(Node):
             self._cancel_event.clear()
             target_deg = [math.degrees(float(v)) for v in gh.request.joints_rad[:6]]
             req_spd = int(round(float(gh.request.speed_ratio or 0.15) * 100.0))
-            transit_spd = int(self.cfg_store.get_all().get("transit_speed_pct", 55))
+            transit_spd = int(self.cfg_store.get_all().get("transit_speed_pct", 45))
             spd = max(10, min(80, max(req_spd, transit_spd)))
-            settle = float(gh.request.settle_sec) if gh.request.settle_sec >= 0 else 0.20
-            settle = max(0.0, min(settle, 0.5))
+            settle = float(gh.request.settle_sec) if gh.request.settle_sec > 0 else 0.6
+            settle = max(min(settle, 1.0), 0.6)
             try:
-                self._log_task(f"[ROS Action] move_joints -> {[round(v, 1) for v in target_deg]}° ({spd}%, 停稳 {settle:.2f}s)", "ROS 关节运动")
+                self._log_task(f"[ROS Action] move_joints -> {[round(v, 1) for v in target_deg]}° ({spd}%, 停稳 {settle:.1f}s)", "ROS 关节运动")
                 self._move_joints_direct(target_deg, spd)
-                if settle > 0.0:
-                    time.sleep(settle)
+                time.sleep(settle)
                 res.success, res.message = True, "ok"
                 gh.succeed()
             except Exception as exc:
@@ -2094,8 +2027,7 @@ class HotpotOSBackend(Node):
                         "ROS 途径点",
                     )
                     gh.publish_feedback(ExecuteWaypoints.Feedback(current_index=idx, total=len(parsed), dist_mm=0.0))
-                    is_last_wp = idx + 1 >= len(parsed)
-                    self._move_tcp_direct(tuple(xyz), rpy, spd, settle_s=0.18 if is_last_wp else 0.12)
+                    self._move_tcp_direct(tuple(xyz), rpy, spd)
                     resolved.append(req.waypoints[idx])
                 res.resolved_base = resolved
                 res.success, res.message = True, f"全部 {len(resolved)} 点执行完成"

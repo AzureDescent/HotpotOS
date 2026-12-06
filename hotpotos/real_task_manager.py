@@ -165,7 +165,7 @@ def _load_config(path: Path) -> tuple[PlannerConfig, dict, list[int]]:
         "gripper_open_m": float(raw.get("gripper_open_m", 0.075)),
         "gripper_closed_m": float(raw.get("gripper_closed_m", 0.010)),
         "gripper_effort": float(raw.get("gripper_effort", 0.6)),
-        "default_settle_sec": float(raw.get("default_settle_sec", 0.20)),
+        "default_settle_sec": float(raw.get("default_settle_sec", 0.8)),
     }
     return cfg, adapter_opts, raw.get("food_tag_ids", [])
 

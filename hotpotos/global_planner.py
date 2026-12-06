@@ -245,21 +245,18 @@ class GlobalPlanner:
 
             views = cfg.retrieve_view_joints_rad if cfg.retrieve_view_joints_rad else (cfg.pot_view_joints_rad,)
             food = None
-            hit_view_joints: Joints | None = None
             last_err: Exception | None = None
             for idx, view_joints in enumerate(views):
                 enter("DETECT", f"retrieve_view_{idx + 1}")
                 is_last = idx + 1 >= len(views)
                 try:
-                    # 只要在任意一个观测位识别到目标立即 break，直接去夹取；非最后视角 1.5s 未看到即切下一个视角
                     food = self._observe(
                         food_tag_id,
                         view_joints,
                         f"锅内食材 {food_tag_id} (视角{idx + 1})",
                         move,
-                        detect_timeout_sec=cfg.detect_timeout_sec if is_last else min(cfg.detect_timeout_sec, 1.5),
+                        detect_timeout_sec=cfg.detect_timeout_sec if is_last else min(cfg.detect_timeout_sec, 4.0),
                     )
-                    hit_view_joints = view_joints
                     break
                 except (PlannerError, TimeoutError) as exc:
                     if isinstance(exc, PlannerError) and exc.code not in {"TAG_NOT_FOUND", "STALE_DETECTION"}:
@@ -272,9 +269,6 @@ class GlobalPlanner:
                         ) from exc
             if food is None:
                 raise PlannerError("TAG_NOT_FOUND", f"未检测到食材标签 {food_tag_id}") from last_err
-
-            # 无论哪个取出视角命中，均先在关节空间回 home（中立展开姿态），
-            # 避免直接从抬头观测姿态（如 J4=61°/J5=55° 或 J1=-149°）切笛卡尔 EndPoseCtrl 过奇异点翻腕抽风
             enter("DETECT", "return_from_detection")
             self.control.go_home(**move)
 
@@ -302,10 +296,7 @@ class GlobalPlanner:
             if serve_wps:
                 for idx, wp_joints in enumerate(serve_wps):
                     enter("MOVE_TO_SERVE", f"wp_{idx + 1}_of_{len(serve_wps)}" if len(serve_wps) > 1 else None)
-                    try:
-                        self.control.move_joints(wp_joints, settle_sec=0.0, **move)
-                    except TypeError:
-                        self.control.move_joints(wp_joints, **move)
+                    self.control.move_joints(wp_joints, **move)
             else:
                 enter("MOVE_TO_SERVE")
                 self.control.go_home(**move)

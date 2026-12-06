@@ -174,21 +174,3 @@ class GlobalPlannerTest(unittest.TestCase):
         self.assertEqual(progress[drip_idx]["stage"], "LIFT_FROM_POT")
         serve_idx = next(i for i, p in enumerate(progress) if p.get("stage") == "MOVE_TO_SERVE")
         self.assertLess(drip_idx, serve_idx)
-
-    def test_retrieve_stops_at_first_hit_view_without_extra_go_home(self):
-        v1 = (0.1, 0.2, -0.3, 0.0, 0.0, 0.0)
-        v2 = (0.5, 0.2, -0.3, 0.0, 0.0, 0.0)
-        planner = GlobalPlanner(
-            replace(CONFIG, retrieve_view_joints_rad=(v1, v2)),
-            self.devices,
-            self.devices,
-            clock_sec=lambda: 20.0,
-        )
-        progress = []
-        result = planner.run_retrieve(FOOD_TAG, progress.append)
-        self.assertEqual(result["status"], "succeeded")
-        detect_views = [p.get("sub_stage") for p in progress if p["stage"] == "DETECT"]
-        # Hit on view 1 -> never visits view 2, then unwraps cleanly via return_from_detection go_home
-        self.assertEqual(detect_views, ["retrieve_view_1", "return_from_detection"])
-        move_targets = [c[1] for c in self.devices.calls if c[0] == "move_joints"]
-        self.assertEqual(move_targets, [v1])

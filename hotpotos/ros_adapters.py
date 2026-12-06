@@ -98,7 +98,7 @@ class RosDetectorAdapter:
         req = Detect.Request()
         req.min_stamp_sec = float(min_stamp_sec)
         req.want_ids = [int(i) for i in want_ids]
-        req.wait_timeout_s = max(0.3, float(timeout_sec) - 0.15)
+        req.wait_timeout_s = max(0.5, float(timeout_sec) - 0.5)
 
         res = _wait_future(self._client.call_async(req), timeout_sec, "/detector/detect")
         if not res.success or not res.detections.detections:
@@ -125,7 +125,7 @@ class RosControlAdapter:
         gripper_open_m: float = 0.075,
         gripper_closed_m: float = 0.010,
         gripper_effort: float = 0.6,
-        default_settle_sec: float = 0.20,
+        default_settle_sec: float = 0.8,
     ) -> None:
         self._node = node
         self._gripper_open_m = float(gripper_open_m)
@@ -168,13 +168,11 @@ class RosControlAdapter:
             raise RuntimeError(f"{label} 失败：{getattr(result, 'message', f'status={status}')}")
         return result
 
-    def move_joints(
-        self, joints_rad: Joints, *, speed_ratio: float, timeout_sec: float, settle_sec: float | None = None
-    ) -> None:
+    def move_joints(self, joints_rad: Joints, *, speed_ratio: float, timeout_sec: float) -> None:
         goal = MoveJoints.Goal()
         goal.joints_rad = [float(v) for v in joints_rad]
         goal.speed_ratio = float(speed_ratio)
-        goal.settle_sec = float(self._default_settle_sec if settle_sec is None else settle_sec)
+        goal.settle_sec = self._default_settle_sec
         self._run_action(self._move_joints_ac, goal, timeout_sec=timeout_sec, label="/control/move_joints")
 
     def go_home(self, *, speed_ratio: float, timeout_sec: float) -> None:
