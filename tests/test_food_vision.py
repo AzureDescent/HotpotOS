@@ -37,6 +37,19 @@ class FoodVisionTest(unittest.TestCase):
         parsed = extract_json_payload(raw)
         self.assertEqual(parsed["items"][0]["name"], "肥牛卷")
 
+    def test_nested_list_wrapped_items_and_string_tag_ids(self) -> None:
+        raw = '```json\n[{"items":[{"food_tag_id":"TAG #1","name":"肥牛卷","cook_seconds":15},{"food_tag_id":3,"name":"生菜","cook_seconds":0}]}]\n```'
+        parsed = extract_json_payload(raw)
+        items = sanitize_recognized_items(
+            parsed,
+            [{"id": 1, "center_px": [60, 380]}, {"id": 3, "center_px": [240, 340]}],
+            pot_tag_id=2,
+        )
+        self.assertEqual([(i["food_tag_id"], i["name"], i["cook_seconds"]) for i in items], [
+            (1, "肥牛卷", 15),
+            (3, "生菜", 15),
+        ])
+
     def test_sanitize_filters_pot_and_hallucinated_and_deduplicates_names(self) -> None:
         detections = [
             {"id": 0, "center_px": [100, 100]},

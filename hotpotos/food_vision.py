@@ -85,6 +85,36 @@ def _coerce_cook_seconds(value: Any, default: int = 15) -> int:
     return max(1, min(3600, sec))
 
 
+def _parse_tag_id(raw_tid: Any) -> int | None:
+    if isinstance(raw_tid, bool) or raw_tid is None:
+        return None
+    if isinstance(raw_tid, int):
+        return raw_tid
+    try:
+        return int(str(raw_tid).strip())
+    except ValueError:
+        m = re.search(r"\d+", str(raw_tid))
+        return int(m.group(0)) if m else None
+
+
+def _collect_dish_entries(node: Any) -> list[dict[str, Any]]:
+    """Recursively collect dish prediction dicts from any nested list/dict structure."""
+    found: list[dict[str, Any]] = []
+    if isinstance(node, list):
+        for elem in node:
+            found.extend(_collect_dish_entries(elem))
+    elif isinstance(node, dict):
+        has_id = any(k in node for k in ("food_tag_id", "tag_id", "id"))
+        has_name = any(k in node for k in ("name", "dish", "food_name", "cook_seconds", "cook_time"))
+        if has_id and has_name:
+            found.append(node)
+        else:
+            for val in node.values():
+                if isinstance(val, (list, dict)):
+                    found.extend(_collect_dish_entries(val))
+    return found
+
+
 def sanitize_recognized_items(
     raw_payload: dict[str, Any],
     detections: list[dict[str, Any]],
@@ -107,25 +137,18 @@ def sanitize_recognized_items(
     valid_ids.sort()
     valid_set = set(valid_ids)
 
-    raw_items = raw_payload.get("items")
-    if not isinstance(raw_items, list):
-        raw_items = raw_payload.get("dishes") if isinstance(raw_payload.get("dishes"), list) else []
+    raw_items = _collect_dish_entries(raw_payload)
 
     by_id: dict[int, dict[str, Any]] = {}
     for entry in raw_items:
-        if not isinstance(entry, dict):
-            continue
         raw_tid = entry.get("food_tag_id", entry.get("tag_id", entry.get("id")))
-        try:
-            tid = int(raw_tid)
-        except (TypeError, ValueError):
+        tid = _parse_tag_id(raw_tid)
+        if tid is None or tid not in valid_set or tid in by_id:
             continue
-        if tid not in valid_set or tid in by_id:
-            continue
-        name = str(entry.get("name", "")).strip()[:24]
+        name = str(entry.get("name", entry.get("food_name", entry.get("dish", "")))).strip()[:24]
         if not name:
             name = f"食材#{tid}"
-        cook_seconds = _coerce_cook_seconds(entry.get("cook_seconds", entry.get("cook_time", 20)))
+        cook_seconds = _coerce_cook_seconds(entry.get("cook_seconds", entry.get("cook_time", 15)))
         reason = str(entry.get("reason", "")).strip()[:80]
         by_id[tid] = {
             "food_tag_id": tid,
