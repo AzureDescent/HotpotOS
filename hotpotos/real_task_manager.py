@@ -139,21 +139,6 @@ def _load_config(path: Path) -> tuple[PlannerConfig, dict, list[int]]:
         vr = raw.get(key)
         if isinstance(vr, list) and len(vr) == 6:
             ret_views.append(tuple(float(v) for v in vr))
-    stor_view_raw = raw.get("storage_view_joints_rad")
-    stor_view = tuple(float(v) for v in stor_view_raw) if isinstance(stor_view_raw, list) and len(stor_view_raw) == 6 else None
-    stor_rel_raw = raw.get("storage_tag_to_release")
-    stor_rel = (
-        Pose(
-            tuple(float(v) for v in stor_rel_raw["position_m"]),
-            tuple(float(v) for v in stor_rel_raw["orientation_xyzw"]),
-        )
-        if isinstance(stor_rel_raw, dict)
-        and isinstance(stor_rel_raw.get("position_m"), list)
-        and len(stor_rel_raw["position_m"]) == 3
-        and isinstance(stor_rel_raw.get("orientation_xyzw"), list)
-        and len(stor_rel_raw["orientation_xyzw"]) == 4
-        else None
-    )
     cfg = PlannerConfig(
         pot_tag_id=int(raw["pot_tag_id"]),
         pot_view_joints_rad=tuple(float(v) for v in raw["pot_view_joints_rad"]),
@@ -175,10 +160,6 @@ def _load_config(path: Path) -> tuple[PlannerConfig, dict, list[int]]:
         retrieve_lift_m=float(raw.get("retrieve_lift_m", 0.09)),
         retrieve_view_joints_rad=tuple(ret_views),
         drip_pause_sec=float(raw.get("drip_pause_sec", 0.0)),
-        storage_tag_id=int(raw.get("storage_tag_id", 0)),
-        storage_view_joints_rad=stor_view,
-        storage_tag_to_release=stor_rel,
-        storage_above_z_m=float(raw.get("storage_above_z_m", 0.09)),
     )
     adapter_opts = {
         "gripper_open_m": float(raw.get("gripper_open_m", 0.075)),

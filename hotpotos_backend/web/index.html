@@ -379,45 +379,6 @@
       </div>
     </section>
 
-    <!-- 3b. 收纳位测绘（墙面 Tag 0 联合标定） -->
-    <section class="card step-order-4" id="card-storage-targets" data-step="step3">
-      <div class="sop-banner"><b>取出收纳标定：</b>让画面同时看到「墙面基准 Tag（默认 0）」与「收纳位置临时目标 Tag」后点击测绘，流程与锅目标测绘完全一致。</div>
-      <h2>3b. 收纳位测绘（墙面 Tag 0 → 收纳目标 Tag）</h2>
-      <div class="grid2" style="margin-bottom:8px">
-        <div class="field">
-          <label>收纳位 ID / 名称</label>
-          <input type="text" id="st-id" placeholder="如：storage_1 / 沥水架">
-        </div>
-        <div class="field">
-          <label>墙面基准 Tag ID / 目标 Tag ID</label>
-          <div class="row" style="gap:6px">
-            <input type="number" id="st-ref-tag" value="0" min="0" style="width:48%" title="墙面收纳基准 Tag ID（默认 0）">
-            <input type="number" id="st-tgt-tag" value="3" min="0" style="width:48%" title="放到收纳位置标定的临时目标 Tag ID">
-          </div>
-          <span class="hint">左：墙面基准 Tag（默认 0），右：临时目标 Tag</span>
-        </div>
-        <div class="field">
-          <label>释放额外高度偏置 Z (米)</label>
-          <input type="number" id="st-z-off" value="0.0" step="0.01">
-          <span class="hint">相对目标 Tag 表面额外抬高多少米松爪</span>
-        </div>
-        <div class="field">
-          <label>多帧平均采样数</label>
-          <input type="number" id="st-samples" value="5" min="1" max="15">
-          <span class="hint">画面需同时看到 Tag 0 与目标 Tag</span>
-        </div>
-      </div>
-      <div class="row" style="margin-bottom:10px;gap:8px">
-        <button class="ok" id="btn-st-survey" style="flex:1">同时识别 Tag 0 与目标 Tag 并测绘保存收纳位</button>
-      </div>
-      <div class="scroll">
-        <table>
-          <thead><tr><th>收纳位 ID</th><th>Tag 变换 &amp; Δxyz (mm)</th><th style="width:145px">操作</th></tr></thead>
-          <tbody id="storage-target-tbody"></tbody>
-        </table>
-      </div>
-    </section>
-
     <!-- 4. HotpotOS DETECT 双视角配置 -->
     <section class="card step-order-3" id="card-detect" data-step="step2">
       <div class="sop-banner"><b>Step 2b：</b>把上面保存的静态点位绑定给 <code>pot_view</code>（看锅位）、<code>food_view</code>（看菜位）和 <code>serve_pose</code>（出菜位），点下方保存即热生效。</div>
@@ -452,16 +413,6 @@
           <label>取出观测位 2 (retrieve_view_2，视角 1 找不到自动切此位)</label>
           <select id="hp-ret-v2"><option value="">保持当前配置不变（可选第二视角）</option></select>
           <span class="hint mono" id="hp-ret2-deg">当前：—</span>
-        </div>
-        <div class="field">
-          <label>收纳观测位 (storage_view，看墙面 Tag 0)</label>
-          <select id="hp-storage-view"><option value="">保持当前配置不变（未设则路径点末松爪）</option></select>
-          <span class="hint mono" id="hp-storage-deg">当前：—</span>
-        </div>
-        <div class="field">
-          <label>收纳目标位置 ID (同步到 storage_tag_to_release)</label>
-          <select id="hp-storage-target"><option value="">保持当前收纳目标不变</option></select>
-          <span class="hint mono" id="hp-storage-rel-mm">当前收纳偏置：—</span>
         </div>
         <div class="field">
           <label>锅目标位置 ID (同步到 tag_to_release)</label>
@@ -691,26 +642,6 @@ $("btn-pt-survey").onclick = async () => {
   refresh();
 };
 
-// 收纳位测绘（墙面 Tag 0 联合标定）
-$("btn-st-survey").onclick = async () => {
-  const id = $("st-id").value.trim();
-  if (!id) return toast("请输入收纳位 ID / 名称", false);
-  const refRaw = $("st-ref-tag").value.trim();
-  const tgtRaw = $("st-tgt-tag").value.trim();
-  if (refRaw === "" || tgtRaw === "") return toast("请填写墙面基准 Tag ID 和目标 Tag ID", false);
-  toast("正在采集墙面 Tag 0 与收纳目标 Tag 相对变换...");
-  const r = await post("/api/storage_targets/survey", {
-    id,
-    storage_tag_id: Number(refRaw),
-    target_tag_id: Number(tgtRaw),
-    z_offset_m: Number($("st-z-off").value || 0),
-    samples: Number($("st-samples").value || 5),
-  });
-  toast(r.message, r.ok);
-  if (r.ok) $("st-id").value = "";
-  refresh();
-};
-
 let serveWpNames = [];
 let serveWpInit = false;
 function renderServeWpList() {
@@ -767,8 +698,6 @@ $("btn-hp-save-cfg").onclick = async () => {
     serve_waypoint_names: serveWpNames,
     retrieve_view_1_name: $("hp-ret-v1").value,
     retrieve_view_2_name: $("hp-ret-v2").value,
-    storage_view_name: $("hp-storage-view").value,
-    storage_target_id: $("hp-storage-target").value,
     pot_target_id: $("hp-pot-target").value,
     pot_tag_id: Number($("hp-pot-tag").value),
     food_tag_ids: foodTags,
@@ -824,7 +753,6 @@ function renderPoses(poses) {
   const curServe = $("hp-serve-pose").value;
   const curRet1 = $("hp-ret-v1").value;
   const curRet2 = $("hp-ret-v2").value;
-  const curStorV = $("hp-storage-view").value;
   const opts = poses.map((p) => `<option value="${p.name}">${p.name}</option>`).join("");
   $("goto-pose-select").innerHTML = opts;
   $("pk-place-pose").innerHTML = `<option value="">仅夹起抬升（不放下）</option>` + opts;
@@ -833,7 +761,6 @@ function renderPoses(poses) {
   $("hp-serve-pose").innerHTML = `<option value="">选择要添加的静态位置…</option>` + opts;
   $("hp-ret-v1").innerHTML = `<option value="">保持当前配置不变（未设用 pot_view）</option>` + opts;
   $("hp-ret-v2").innerHTML = `<option value="">保持当前配置不变（可选第二视角）</option>` + opts;
-  $("hp-storage-view").innerHTML = `<option value="">保持当前配置不变（未设则路径点末松爪）</option>` + opts;
   if (poses.some((p) => p.name === curGoto)) $("goto-pose-select").value = curGoto;
   if (poses.some((p) => p.name === curPlace)) $("pk-place-pose").value = curPlace;
   if (poses.some((p) => p.name === curPotV)) $("hp-pot-view").value = curPotV;
@@ -841,7 +768,6 @@ function renderPoses(poses) {
   if (poses.some((p) => p.name === curServe)) $("hp-serve-pose").value = curServe;
   if (poses.some((p) => p.name === curRet1)) $("hp-ret-v1").value = curRet1;
   if (poses.some((p) => p.name === curRet2)) $("hp-ret-v2").value = curRet2;
-  if (poses.some((p) => p.name === curStorV)) $("hp-storage-view").value = curStorV;
 
   const tbody = $("pose-tbody");
   tbody.innerHTML = "";
@@ -1011,71 +937,6 @@ function renderPotTargets(targets, activeId = "", occupied = {}) {
   });
 }
 
-let lastStorageTargetsSig = "";
-function renderStorageTargets(targets, activeId) {
-  const sig = JSON.stringify({ targets, activeId });
-  if (sig === lastStorageTargetsSig) return;
-  lastStorageTargetsSig = sig;
-
-  const curSel = $("hp-storage-target").value;
-  const opts = targets.map((t) => `<option value="${t.id}">${t.id} (tag${t.pot_tag_id}→${t.target_tag_id})</option>`).join("");
-  $("hp-storage-target").innerHTML = `<option value="">保持当前收纳目标不变</option>` + opts;
-  if (targets.some((t) => t.id === curSel)) $("hp-storage-target").value = curSel;
-
-  const tbody = $("storage-target-tbody");
-  tbody.innerHTML = "";
-  if (!targets.length) {
-    tbody.innerHTML = `<tr><td colspan="3" class="hint">暂无已测绘收纳位，请让画面同时看到墙面 Tag 0 与目标 Tag 后点击上方测绘</td></tr>`;
-    return;
-  }
-  targets.forEach((t) => {
-    const isAct = t.id === activeId;
-    const offMm = t.tag_offset_mm || [0, 0, 0];
-    const hasOff = offMm.some((v) => Math.abs(v) > 0.05);
-    const offBadge = hasOff ? `<div class="hint mono" style="color:#f59e0b">tag微调:[${offMm.join(", ")}]mm</div>` : "";
-    const tr = document.createElement("tr");
-    tr.innerHTML = `
-      <td class="mono"><b>${t.id}</b> ${isAct ? '<span class="pill ok" style="font-size:10px;padding:1px 5px">当前</span>' : ""}</td>
-      <td class="mono">tag${t.pot_tag_id}→${t.target_tag_id}<br>[${(t.position_mm || []).join(", ")}] +z${Math.round((t.z_offset_m || 0) * 1000)}${offBadge}</td>`;
-    const td = document.createElement("td");
-    td.className = "row";
-    td.style.gap = "4px";
-
-    const bOff = document.createElement("button");
-    bOff.className = "sm"; bOff.textContent = "微调";
-    bOff.onclick = async () => {
-      const raw = prompt(`收纳位「${t.id}」在目标 Tag 坐标系下的微调偏置 (mm，X,Y,Z 逗号分隔)：`, offMm.join(", "));
-      if (raw === null) return;
-      const arr = raw.split(",").map((x) => Number(x.trim()));
-      if (arr.length !== 3 || arr.some((x) => !Number.isFinite(x))) return toast("请输入 3 个数字 (mm)", false);
-      const r = await post("/api/storage_targets/update", { id: t.id, tag_offset_mm: arr });
-      toast(r.message, r.ok);
-      refresh();
-    };
-
-    const bSync = document.createElement("button");
-    bSync.className = "sm ok"; bSync.textContent = "同步";
-    bSync.onclick = async () => {
-      const r = await post("/api/storage_targets/apply", { id: t.id });
-      toast(r.message, r.ok);
-      refresh();
-    };
-
-    const bDel = document.createElement("button");
-    bDel.className = "sm danger"; bDel.textContent = "删";
-    bDel.onclick = async () => {
-      if (!confirm(`确认删除收纳目标「${t.id}」？`)) return;
-      const r = await post("/api/storage_targets/delete", { id: t.id });
-      toast(r.message, r.ok);
-      refresh();
-    };
-
-    td.append(bOff, bSync, bDel);
-    tr.appendChild(td);
-    tbody.appendChild(tr);
-  });
-}
-
 let speedInit = false;
 let cfgInit = false;
 async function refresh() {
@@ -1156,7 +1017,6 @@ async function refresh() {
 
   renderPoses(s.poses || []);
   renderPotTargets(s.pot_targets || [], (s.config && s.config.active_pot_target_id) || "", s.pot_slots_occupied || {});
-  renderStorageTargets(s.storage_targets || [], (s.config && s.config.active_storage_target_id) || "");
   updatePreflight(s);
 
   // HotpotOS 联调状态刷新
@@ -1183,13 +1043,6 @@ async function refresh() {
       $("hp-ret2-deg").textContent = (cfg.retrieve_view_2_joints_deg && cfg.retrieve_view_2_joints_deg.length)
         ? `当前：${cfg.retrieve_view_2_joints_deg.join(", ")}°`
         : "当前：未设（单视角）";
-      $("hp-storage-deg").textContent = (cfg.storage_view_joints_deg && cfg.storage_view_joints_deg.length)
-        ? `当前：${cfg.storage_view_joints_deg.join(", ")}°`
-        : "当前：未设（路径点末直接松爪）";
-      const activeSt = cfg.active_storage_target_id ? ` [${cfg.active_storage_target_id}]` : "";
-      $("hp-storage-rel-mm").textContent = (cfg.storage_tag_to_release_mm && cfg.storage_tag_to_release_mm.length)
-        ? `当前收纳偏置${activeSt} (tag${cfg.storage_tag_id ?? 0})：[${cfg.storage_tag_to_release_mm.join(", ")}] mm`
-        : "当前收纳偏置：未测绘";
       const activePt = cfg.active_pot_target_id ? ` [${cfg.active_pot_target_id}]` : "";
       $("hp-rel-mm").textContent = `当前释放偏置${activePt}：[${(cfg.tag_to_release_mm || []).join(", ")}] mm`;
       if (!window._hpCfgInit) {

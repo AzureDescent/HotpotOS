@@ -274,9 +274,6 @@ class BackendConfigStore:
         "close_mm": 10.0,
         "pot_tag_id": 2,
         "active_pot_target_id": "",
-        "storage_tag_id": 0,
-        "active_storage_target_id": "",
-        "storage_above_z_m": 0.09,
         "ros_topdown_rpy_deg": [180.0, 0.0, 0.0],
         "ros_force_topdown": True,
         "ros_auto_yaw": False,
@@ -536,7 +533,6 @@ class HotpotOSBackend(Node):
         self.hotpotos_yaml = hotpotos_yaml
         self.pose_store = PoseStore(poses_json)
         self.pot_target_store = PotTargetStore(pot_targets_json or (poses_json.parent / "pot_targets.json"))
-        self.storage_target_store = PotTargetStore((pot_targets_json or (poses_json.parent / "pot_targets.json")).parent / "storage_targets.json")
         self.pot_slots_state_path = (pot_targets_json or (poses_json.parent / "pot_targets.json")).parent / "pot_slots_state.json"
         self.cfg_store = BackendConfigStore(backend_cfg_json or (poses_json.parent / "backend_config.json"))
         self._stream_period = 1.0 / max(stream_fps, 1.0)
@@ -593,7 +589,6 @@ class HotpotOSBackend(Node):
             "serve_pose_name": "",
             "retrieve_view_1_name": "",
             "retrieve_view_2_name": "",
-            "storage_view_name": "",
         }
 
         self.piper: C_PiperInterface_V2 | None = None
@@ -1367,101 +1362,6 @@ class HotpotOSBackend(Node):
         self.cfg_store.update({"pot_tag_id": int(item["pot_tag_id"]), "active_pot_target_id": item["id"]})
         return True, f"已将锅目标「{item['id']}」（pot_tag={item['pot_tag_id']}，Δxyz={[round(v*1000,1) for v in pos]}mm）同步到 HotpotOS planner_real.yaml"
 
-    def survey_storage_target(
-        self,
-        *,
-        target_id: str,
-        storage_tag_id: int = 0,
-        target_tag_id: int = 3,
-        z_offset_m: float = 0.0,
-        samples: int = 5,
-        note: str = "",
-    ) -> tuple[bool, str, dict | None]:
-        """相机同时看墙面收纳基准 tag (默认0) 与临时目标 tag，计算 T_storage_target = inv(T_cam_storage) @ T_cam_target 并保存。"""
-        tid = str(target_id).strip()
-        if not tid:
-            return False, "请填写收纳位置的 ID / 名称（如：storage_1 / 收纳盘）", None
-        if int(storage_tag_id) == int(target_tag_id):
-            return False, "收纳基准 tag ID 与目标 tag ID 不能相同", None
-        if not (-0.15 <= float(z_offset_m) <= 0.25):
-            return False, f"释放额外高度偏置 Z={z_offset_m}m 超出合理范围 (-0.15 ~ 0.25 米)", None
-
-        n_need = max(1, min(15, int(samples)))
-        ts_list: list[np.ndarray] = []
-        qs_list: list[np.ndarray] = []
-        deadline = time.monotonic() + 8.0
-        last_stamp = -1.0
-
-        while len(ts_list) < n_need and time.monotonic() < deadline:
-            with self._lock:
-                det = self._last_det
-            if det and det["stamp"] > last_stamp:
-                last_stamp = det["stamp"]
-                by_id = {int(it["id"]): it["T_cam"] for it in det["items"]}
-                if int(storage_tag_id) in by_id and int(target_tag_id) in by_id:
-                    T_cam_ref = by_id[int(storage_tag_id)]
-                    T_cam_tgt = by_id[int(target_tag_id)]
-                    T_ref_tgt = np.linalg.inv(T_cam_ref) @ T_cam_tgt
-                    t_vec = T_ref_tgt[:3, 3].copy()
-                    r, pi, y = rot_to_rpy_rad(T_ref_tgt[:3, :3])
-                    q_vec = np.array(rpy_to_quat(r, pi, y), dtype=float)
-                    if qs_list and float(np.dot(q_vec, qs_list[0])) < 0.0:
-                        q_vec = -q_vec
-                    ts_list.append(t_vec)
-                    qs_list.append(q_vec)
-            time.sleep(0.08)
-
-        if not ts_list:
-            return (
-                False,
-                f"未同时检测到收纳基准 tag {storage_tag_id} 与目标 tag {target_tag_id}，请确认两个标签均清晰在画面中",
-                None,
-            )
-
-        mean_t = np.mean(np.stack(ts_list, axis=0), axis=0)
-        mean_q = np.mean(np.stack(qs_list, axis=0), axis=0)
-        q_norm = float(np.linalg.norm(mean_q))
-        mean_q = np.array([0.0, 0.0, 0.0, 1.0]) if q_norm < 1e-9 else (mean_q / q_norm)
-
-        entry = self.storage_target_store.save(
-            tid,
-            pot_tag_id=int(storage_tag_id),
-            target_tag_id=int(target_tag_id),
-            position_m=[float(v) for v in mean_t],
-            orientation_xyzw=[float(v) for v in mean_q],
-            z_offset_m=float(z_offset_m),
-            samples=len(ts_list),
-            note=note,
-        )
-        self.cfg_store.update({"storage_tag_id": int(storage_tag_id), "active_storage_target_id": tid})
-        self.apply_storage_target_to_hotpotos(tid)
-        msg = (
-            f"已测绘并同步收纳目标「{tid}」（采集 {len(ts_list)} 帧 | "
-            f"tag {storage_tag_id}→{target_tag_id} | Δxyz={entry['position_mm']} mm）"
-        )
-        self._log_task(msg)
-        return True, msg, entry
-
-    def apply_storage_target_to_hotpotos(self, target_id: str) -> tuple[bool, str]:
-        item = self.storage_target_store.get(target_id)
-        if item is None:
-            return False, f"未找到已测绘的收纳目标 ID：{target_id}"
-        if not self.hotpotos_yaml.is_file():
-            return False, f"未找到 HotpotOS 配置文件：{self.hotpotos_yaml}"
-        raw = yaml.safe_load(self.hotpotos_yaml.read_text(encoding="utf-8")) or {}
-        off = item.get("tag_offset_m") or [0.0, 0.0, 0.0]
-        T_rel = make_T(item["position_m"], item["orientation_xyzw"]) @ make_T(off, (0.0, 0.0, 0.0, 1.0))
-        pos = [float(v) for v in T_rel[:3, 3]]
-        pos[2] = round(float(pos[2]) + float(item.get("z_offset_m", 0.0)), 5)
-        raw["storage_tag_id"] = int(item["pot_tag_id"])
-        raw["storage_tag_to_release"] = {
-            "position_m": [round(float(v), 5) for v in pos],
-            "orientation_xyzw": [round(float(v), 6) for v in item["orientation_xyzw"]],
-        }
-        self.hotpotos_yaml.write_text(yaml.safe_dump(raw, sort_keys=False, allow_unicode=True), encoding="utf-8")
-        self.cfg_store.update({"storage_tag_id": int(item["pot_tag_id"]), "active_storage_target_id": item["id"]})
-        return True, f"已将收纳目标「{item['id']}」（storage_tag={item['pot_tag_id']}，Δxyz={[round(v*1000,1) for v in pos]}mm）同步到 planner_real.yaml"
-
     # ------------------------------------------------------------------
     # 任务调度（单任务互斥）
     # ------------------------------------------------------------------
@@ -1727,16 +1627,12 @@ class HotpotOSBackend(Node):
         serve_wp_names = [str(x) for x in raw.get("serve_waypoint_names", [])] if isinstance(raw.get("serve_waypoint_names"), list) else []
         ret1_rad = [float(v) for v in raw.get("retrieve_view_1_joints_rad", [])] if isinstance(raw.get("retrieve_view_1_joints_rad"), list) else []
         ret2_rad = [float(v) for v in raw.get("retrieve_view_2_joints_rad", [])] if isinstance(raw.get("retrieve_view_2_joints_rad"), list) else []
-        stor_view_rad = [float(v) for v in raw.get("storage_view_joints_rad", [])] if isinstance(raw.get("storage_view_joints_rad"), list) else []
         rel = raw.get("tag_to_release") or {}
         rel_pos = [round(float(v) * 1000.0, 1) for v in rel.get("position_m", [0.0, 0.0, 0.15])[:3]]
-        srel = raw.get("storage_tag_to_release") or {}
-        srel_pos = [round(float(v) * 1000.0, 1) for v in srel.get("position_m", [])[:3]] if isinstance(srel.get("position_m"), list) else []
         return {
             "exists": True,
             "path": str(self.hotpotos_yaml),
             "pot_tag_id": int(raw.get("pot_tag_id", 2)),
-            "storage_tag_id": int(raw.get("storage_tag_id", 0)),
             "food_tag_ids": [int(v) for v in raw.get("food_tag_ids", [])],
             "pot_view_joints_deg": [round(math.degrees(v), 2) for v in pot_rad],
             "food_view_joints_deg": [round(math.degrees(v), 2) for v in food_rad],
@@ -1745,18 +1641,13 @@ class HotpotOSBackend(Node):
             "serve_waypoints_count": len(serve_wps_rad) if serve_wps_rad else (1 if len(serve_rad) == 6 else 0),
             "retrieve_view_1_joints_deg": [round(math.degrees(v), 2) for v in ret1_rad],
             "retrieve_view_2_joints_deg": [round(math.degrees(v), 2) for v in ret2_rad],
-            "storage_view_joints_deg": [round(math.degrees(v), 2) for v in stor_view_rad],
             "pot_view_name": self._hotpotos_view_names["pot_view_name"],
             "food_view_name": self._hotpotos_view_names["food_view_name"],
             "serve_pose_name": self._hotpotos_view_names["serve_pose_name"],
             "retrieve_view_1_name": self._hotpotos_view_names["retrieve_view_1_name"],
             "retrieve_view_2_name": self._hotpotos_view_names["retrieve_view_2_name"],
-            "storage_view_name": self._hotpotos_view_names["storage_view_name"],
             "active_pot_target_id": self.cfg_store.get_all().get("active_pot_target_id", ""),
-            "active_storage_target_id": self.cfg_store.get_all().get("active_storage_target_id", ""),
             "tag_to_release_mm": rel_pos,
-            "storage_tag_to_release_mm": srel_pos,
-            "storage_above_z_m": float(raw.get("storage_above_z_m", self.cfg_store.get_all().get("storage_above_z_m", 0.09))),
             "clearance_m": float(raw.get("clearance_m", 0.12)),
             "speed_ratio": float(raw.get("speed_ratio", 0.3)),
         }
@@ -1825,7 +1716,6 @@ class HotpotOSBackend(Node):
         for key_name, yaml_key, label in (
             ("retrieve_view_1_name", "retrieve_view_1_joints_rad", "取出观测位 1"),
             ("retrieve_view_2_name", "retrieve_view_2_joints_rad", "取出观测位 2"),
-            ("storage_view_name", "storage_view_joints_rad", "收纳观测位 (看 Tag 0)"),
         ):
             vname = str(body.get(key_name, "")).strip()
             if vname:
@@ -1834,30 +1724,6 @@ class HotpotOSBackend(Node):
                     return False, f"{label}「{vname}」不存在"
                 raw[yaml_key] = [round(math.radians(v), 5) for v in item["joints_deg"]]
                 self._hotpotos_view_names[key_name] = vname
-
-        if "storage_tag_id" in body and body["storage_tag_id"] != "":
-            raw["storage_tag_id"] = int(body["storage_tag_id"])
-            self.cfg_store.update({"storage_tag_id": int(body["storage_tag_id"])})
-        if "storage_above_z_m" in body and body["storage_above_z_m"] != "":
-            saz = max(0.01, min(0.25, float(body["storage_above_z_m"])))
-            raw["storage_above_z_m"] = saz
-            self.cfg_store.update({"storage_above_z_m": saz})
-
-        storage_target_id = str(body.get("storage_target_id", "")).strip()
-        if storage_target_id:
-            st_item = self.storage_target_store.get(storage_target_id)
-            if st_item is None:
-                return False, f"收纳目标位置 ID「{storage_target_id}」不存在"
-            off = st_item.get("tag_offset_m") or [0.0, 0.0, 0.0]
-            T_rel = make_T(st_item["position_m"], st_item["orientation_xyzw"]) @ make_T(off, (0.0, 0.0, 0.0, 1.0))
-            pos = [float(v) for v in T_rel[:3, 3]]
-            pos[2] = round(float(pos[2]) + float(st_item.get("z_offset_m", 0.0)), 5)
-            raw["storage_tag_id"] = int(st_item["pot_tag_id"])
-            raw["storage_tag_to_release"] = {
-                "position_m": [round(float(v), 5) for v in pos],
-                "orientation_xyzw": [round(float(v), 6) for v in st_item["orientation_xyzw"]],
-            }
-            self.cfg_store.update({"storage_tag_id": int(st_item["pot_tag_id"]), "active_storage_target_id": st_item["id"]})
 
         pot_target_id = str(body.get("pot_target_id", "")).strip()
         if pot_target_id:
@@ -2103,23 +1969,10 @@ class HotpotOSBackend(Node):
                     parsed.append((xyz, R_wp))
 
                 # 语义增强：
-                # 0) MOVE_TO_STORAGE (frame="base_storage", 2点: above_storage, storage_release)：
-                #    - 保持夹爪闭合！直接移至收纳位正上方 (+storage_above_z)，再垂直下放至 release + place_z
-                req_frame = (req.frame or "base").lower()
-                if req_frame == "base_storage" and len(parsed) == 2:
-                    rx, ry, rz = parsed[1][0]
-                    storage_above_z = float(cfg.get("storage_above_z_m", pot_above_z))
-                    release_z = max(rz + place_z, self.min_z_m)
-                    above_z = max(parsed[0][0][2], release_z + max(storage_above_z, 0.01))
-                    parsed[0][0][:] = [rx, ry, above_z]
-                    parsed[1][0][:] = [rx, ry, release_z]
-                    self._log_task(
-                        f"[ROS Action] MOVE_TO_STORAGE：先到收纳位上方 +{storage_above_z*1000:.0f}mm (Z={above_z*1000:.1f}mm)，再垂直下放至 Z={release_z*1000:.1f}mm"
-                    )
                 # 1) MOVE_TO_FOOD (2点: above_food, grasp)：
                 #    - 下探前自动确认夹爪已张开（避免上次任务失败后夹爪仍闭合）
                 #    - 使用世界坐标系竖直 Z 偏置（grasp_z / pre_z），避免标签倾斜导致 XY 漂移
-                elif len(parsed) == 2:
+                if len(parsed) == 2:
                     with self._lock:
                         cur_grip = self._gripper_mm
                     if cur_grip < max(open_mm - 12.0, 40.0):
@@ -2262,7 +2115,6 @@ class HotpotOSBackend(Node):
                 "camera": dict(self._cam_live),
                 "poses": self.pose_store.list_all(),
                 "pot_targets": self.get_ordered_pot_targets()[0],
-                "storage_targets": self.storage_target_store.list_all(),
                 "pot_slot_priority": self.get_ordered_pot_targets()[1],
                 "pot_slots_occupied": self.get_ordered_pot_targets()[2],
                 "hotpotos": {
@@ -2277,7 +2129,6 @@ class HotpotOSBackend(Node):
         """可选先移动至 food_view，停稳后抓取当前高清帧与 AprilTag 像素坐标，绘制 TAG #ID 标注供 VLM 识别。"""
         hp_cfg = self.read_hotpotos_config()
         pot_tag_id = int(hp_cfg.get("pot_tag_id", self.cfg_store.get_all().get("pot_tag_id", 2)))
-        storage_tag_id = int(hp_cfg.get("storage_tag_id", self.cfg_store.get_all().get("storage_tag_id", 0)))
 
         if move_to_food_view:
             food_view_deg = hp_cfg.get("food_view_joints_deg")
@@ -2337,7 +2188,7 @@ class HotpotOSBackend(Node):
         items.sort(key=lambda it: int(it.get("id", 0)))
         for item in items:
             tid = int(item.get("id", -1))
-            if tid < 0 or tid == pot_tag_id or tid == storage_tag_id:
+            if tid < 0 or tid == pot_tag_id:
                 continue
             corners_raw = item.get("corners") or []
             corners_px: list[list[float]] = []
@@ -2534,35 +2385,6 @@ class Handler(BaseHTTPRequestHandler):
                 ok, msg = True, f"已删除锅目标「{tid}」"
             elif path == "/api/pot_targets/apply":
                 ok, msg = self.node.apply_pot_target_to_hotpotos(str(body.get("id", "")))
-            elif path == "/api/storage_targets/survey":
-                ok, msg, _entry = self.node.survey_storage_target(
-                    target_id=str(body.get("id", "")),
-                    storage_tag_id=int(body.get("storage_tag_id", 0)),
-                    target_tag_id=int(body.get("target_tag_id", 3)),
-                    z_offset_m=float(body.get("z_offset_m", 0.0)),
-                    samples=int(body.get("samples", 5)),
-                    note=str(body.get("note", "")),
-                )
-            elif path == "/api/storage_targets/update":
-                new_id = self.node.storage_target_store.rename_or_edit(
-                    str(body.get("id", "")),
-                    new_id=body.get("new_id"),
-                    z_offset_m=body.get("z_offset_m"),
-                    tag_offset_mm=body.get("tag_offset_mm"),
-                    tag_offset_m=body.get("tag_offset_m"),
-                    note=body.get("note"),
-                )
-                if self.node.cfg_store.get_all().get("active_storage_target_id") == new_id:
-                    self.node.apply_storage_target_to_hotpotos(new_id)
-                st_it = self.node.storage_target_store.get(new_id)
-                off_txt = f"（tag系偏置 {st_it['tag_offset_mm']} mm）" if st_it else ""
-                ok, msg = True, f"已更新收纳目标「{new_id}」{off_txt}，已落盘并热生效"
-            elif path == "/api/storage_targets/delete":
-                tid = str(body.get("id", ""))
-                self.node.storage_target_store.delete(tid)
-                ok, msg = True, f"已删除收纳目标「{tid}」"
-            elif path == "/api/storage_targets/apply":
-                ok, msg = self.node.apply_storage_target_to_hotpotos(str(body.get("id", "")))
             elif path == "/api/pot_slots/reset":
                 ok, msg = self.node.reset_pot_slots(str(body.get("id", "")))
             elif path == "/api/pot_slots/priority":
