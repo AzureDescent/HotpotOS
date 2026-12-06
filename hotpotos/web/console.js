@@ -30,7 +30,11 @@ const menuConfigMsg = byId("menu-config-msg");
 const menuPotNote = byId("menu-pot-note");
 const addMenuRowBtn = byId("add-menu-row");
 const resetMenuConfigBtn = byId("reset-menu-config");
+const collapseMenuConfigBtn = byId("collapse-menu-config");
 const saveMenuConfigBtn = byId("save-menu-config");
+const soundToggleBtn = byId("sound-toggle");
+const clearFinishedBtn = byId("clear-finished");
+const monitorPanel = document.querySelector(".monitor");
 
 const ingredients = new Map();
 const menuButtons = new Map();
@@ -43,7 +47,22 @@ const stageLabels = {
 };
 const subStageLabels = {
   look_at_pot: "观察锅位", look_at_food: "观察食材", return_from_detection: "结束观测并回位",
+  retrieve_view_1: "观察锅内 (视角1)", retrieve_view_2: "观察锅内 (视角2)",
   retreat: "撤离锅位", go_home: "回零位",
+};
+const PLACE_STAGES = ["DETECT", "MOVE_TO_FOOD", "GRAB", "MOVE_TO_POT", "RELEASE", "RETURN"];
+const RETRIEVE_STAGES = [
+  "DETECT", "OPEN_GRIPPER", "MOVE_TO_POT_FOOD", "GRAB",
+  "LIFT_FROM_POT", "MOVE_TO_SERVE", "RELEASE", "RETURN",
+];
+const SUB_STAGE_FRACTIONS = {
+  look_at_pot: 0.2,
+  look_at_food: 0.55,
+  retrieve_view_1: 0.25,
+  retrieve_view_2: 0.55,
+  return_from_detection: 0.85,
+  retreat: 0.35,
+  go_home: 0.75,
 };
 const statusLabels = {
   idle: "等待选菜", submitted: "等待受理", unconfirmed: "受理待确认", accepted: "已受理",
@@ -55,6 +74,8 @@ const armBusyStatuses = new Set(["queued", "submitted", "unconfirmed", "accepted
 const inPotStatuses = new Set(["queued", "submitted", "unconfirmed", "accepted", "running", "timing", "ready"]);
 const modeLabels = {mock: "模拟模式", "ros-mock": "ROS 2 模拟模式", ros: "ROS 2 实机模式"};
 
+const SOUND_STORAGE_KEY = "hotpotos.soundEnabled";
+
 let state = {status: "idle", plan: null};
 let connected = false;
 let sending = false;
@@ -64,6 +85,14 @@ let potTagId = null;
 let savingMenu = false;
 let renderedPlan;
 let revision = 0;
+let retrievingTag = null;
+let retrievingUntil = 0;
+let noticeStickyText = "";
+let noticeStickyUntil = 0;
+let soundEnabled = loadSoundPref();
+let audioCtx = null;
+const readySince = new Map();
+const chimedReadyIds = new Set();
 
 function element(tag, className, text) {
   const node = document.createElement(tag);
@@ -75,6 +104,59 @@ function element(tag, className, text) {
 function show(node, message) {
   if (node.textContent !== message) node.textContent = message;
   node.hidden = !message;
+}
+
+function loadSoundPref() {
+  try {
+    return window.localStorage.getItem(SOUND_STORAGE_KEY) !== "false";
+  } catch {
+    return true;
+  }
+}
+
+function unlockAudio() {
+  if (!soundEnabled) return;
+  const Ctx = window.AudioContext || window.webkitAudioContext;
+  if (!Ctx) return;
+  if (!audioCtx) audioCtx = new Ctx();
+  if (audioCtx.state === "suspended") audioCtx.resume().catch(() => {});
+}
+
+function playReadyChime() {
+  if (!soundEnabled) return;
+  const Ctx = window.AudioContext || window.webkitAudioContext;
+  if (!Ctx) return;
+  try {
+    if (!audioCtx) audioCtx = new Ctx();
+    if (audioCtx.state === "suspended") audioCtx.resume().catch(() => {});
+    const now = audioCtx.currentTime;
+    for (const [offset, freq] of [[0, 1046.5], [0.14, 1318.5]]) {
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(freq, now + offset);
+      gain.gain.setValueAtTime(0.0001, now + offset);
+      gain.gain.exponentialRampToValueAtTime(0.08, now + offset + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + offset + 0.32);
+      osc.connect(gain).connect(audioCtx.destination);
+      osc.start(now + offset);
+      osc.stop(now + offset + 0.34);
+    }
+  } catch {
+    // Ignore audio blocked errors cleanly.
+  }
+}
+
+function updateSoundButton() {
+  if (!soundToggleBtn) return;
+  soundToggleBtn.setAttribute("aria-pressed", String(soundEnabled));
+  soundToggleBtn.textContent = soundEnabled ? "提示音：开" : "提示音：关";
+}
+
+function setStickyNotice(message, ms = 2600) {
+  noticeStickyText = message;
+  noticeStickyUntil = Date.now() + ms;
+  show(byId("plan-notice"), message);
 }
 
 function formatTime(seconds) {
@@ -132,14 +214,30 @@ function renderTask() {
   const status = byId("status");
   show(status, statusLabels[state.status] ?? state.status);
   status.dataset.status = state.status;
+  if (monitorPanel) {
+    monitorPanel.dataset.busy = String(activeStatuses.has(state.status));
+  }
+  const sequence = state.fsm === "retrieve_planner" ? RETRIEVE_STAGES : PLACE_STAGES;
+  const step = sequence.indexOf(state.stage);
+  const progress = byId("progress");
+  progress.hidden = step < 0;
+  let stepLabel = "";
+  if (step >= 0) {
+    progress.max = sequence.length;
+    if (state.status === "succeeded") {
+      progress.value = sequence.length;
+      stepLabel = `${sequence.length}/${sequence.length}`;
+    } else {
+      const subFrac = SUB_STAGE_FRACTIONS[state.sub_stage] ?? 0.5;
+      progress.value = Math.min(sequence.length, step + subFrac);
+      stepLabel = `${step + 1}/${sequence.length}`;
+    }
+  }
   show(byId("stage"), [
+    stepLabel ? `步骤 ${stepLabel}` : "",
     stageLabels[state.stage] ?? state.stage,
     subStageLabels[state.sub_stage] ?? state.sub_stage,
   ].filter(Boolean).join(" · "));
-  const step = Object.keys(stageLabels).indexOf(state.stage);
-  const progress = byId("progress");
-  progress.hidden = step < 0;
-  if (step >= 0) progress.value = state.status === "succeeded" ? progress.max : step;
   show(byId("task-message"), [state.message, state.error_code].filter(Boolean).join(" · "));
   byId("task-detail").hidden = !state.task_id;
   show(byId("task-id"), state.task_id ? `任务 ID ${state.task_id}` : "");
@@ -156,30 +254,94 @@ function planRow(item, index) {
   return {row, body, side};
 }
 
+function currentRetrievingTag(plan, armBusy) {
+  if (state.fsm === "retrieve_planner" && activeStatuses.has(state.status) && state.food_tag_id !== undefined) {
+    retrievingTag = state.food_tag_id;
+    retrievingUntil = Date.now() + 2000;
+    return state.food_tag_id;
+  }
+  if (retrievingTag !== null && Date.now() < retrievingUntil && !armBusy) {
+    const stillInPot = plan?.items.some(it => it.food_tag_id === retrievingTag && ["timing", "ready"].includes(it.status));
+    if (stillInPot) return retrievingTag;
+  }
+  if (!armBusy && Date.now() >= retrievingUntil) retrievingTag = null;
+  return null;
+}
+
+function updateOvertimeLabels() {
+  const now = Date.now();
+  for (const el of planLive.querySelectorAll(".plan-overtime[data-tid]")) {
+    const startMs = readySince.get(el.dataset.tid);
+    if (!startMs) continue;
+    const extraSec = Math.max(0, Math.floor((now - startMs) / 1000));
+    el.textContent = extraSec > 0 ? `已超 +${formatTime(extraSec)}` : "刚刚到点";
+  }
+}
+
 function renderPlan() {
   const plan = state.plan?.items?.length ? state.plan : null;
   const armBusy = activeStatuses.has(state.status)
     || Boolean(plan?.items.some(item => armBusyStatuses.has(item.status)));
-  const key = JSON.stringify({plan, armBusy});
+  const activeRetTag = currentRetrievingTag(plan, armBusy);
+
+  // Track ready timestamps for chime + overtime stopwatch
+  const liveReadyIds = new Set();
+  for (const item of plan?.items ?? []) {
+    if (item.status === "ready") {
+      liveReadyIds.add(item.task_id);
+      if (!readySince.has(item.task_id)) {
+        readySince.set(item.task_id, Date.now());
+      }
+      if (!chimedReadyIds.has(item.task_id)) {
+        chimedReadyIds.add(item.task_id);
+        playReadyChime();
+      }
+    }
+  }
+  for (const tid of Array.from(readySince.keys())) {
+    if (!liveReadyIds.has(tid)) readySince.delete(tid);
+  }
+
+  const finishedCount = (plan?.items ?? []).filter(
+    it => ["retrieved", "failed", "rejected", "skipped"].includes(it.status),
+  ).length;
+  if (clearFinishedBtn) clearFinishedBtn.hidden = finishedCount === 0 || armBusy;
+
+  const key = JSON.stringify({plan, armBusy, activeRetTag, stage: state.stage});
   if (key !== renderedPlan) {
     renderedPlan = key;
     planLive.replaceChildren();
     for (const [index, item] of (plan?.items ?? []).entries()) {
       const {row, body, side} = planRow(item, index);
-      row.dataset.state = item.status;
-      const label = item.status === "queued" && plan.paused ? "已暂停" : statusLabels[item.status];
-      const detail = item.message || (activeStatuses.has(item.status) ? stageLabels[item.stage] : "");
+      const isRetrieving = activeRetTag === item.food_tag_id && ["timing", "ready"].includes(item.status);
+      row.dataset.state = isRetrieving ? "retrieving" : item.status;
+      const label = isRetrieving
+        ? "取出中"
+        : (item.status === "queued" && plan.paused ? "已暂停" : statusLabels[item.status]);
+      const detail = isRetrieving
+        ? (stageLabels[state.stage] || "正在向锅内捞取")
+        : (item.message || (activeStatuses.has(item.status) ? stageLabels[item.stage] : ""));
       if (detail && detail !== label) body.append(element("span", "hint", detail));
       const inactive = ["failed", "rejected", "skipped", "retrieved"].includes(item.status);
       const time = inactive ? "—" : formatTime(item.remaining_seconds ?? item.cook_seconds);
       side.append(element("strong", "plan-time", time), element("span", "hint", label));
+      if (item.status === "ready" && !isRetrieving) {
+        const ot = element("span", "plan-overtime", "刚刚到点");
+        ot.dataset.tid = item.task_id;
+        side.append(ot);
+      }
       const rowBtns = element("div", "plan-item-btns");
       if (item.status === "timing" || item.status === "ready") {
-        const retBtn = element("button", "secondary", "取出");
+        const retBtn = element("button", "secondary plan-retrieve-btn", isRetrieving ? "取出中…" : "取出");
         retBtn.type = "button";
-        retBtn.disabled = armBusy || sending;
+        retBtn.disabled = armBusy || sending || isRetrieving;
         retBtn.addEventListener("click", async () => {
+          unlockAudio();
+          retrievingTag = item.food_tag_id;
+          retrievingUntil = Date.now() + 3000;
           retBtn.disabled = true;
+          retBtn.textContent = "取出中…";
+          setStickyNotice(`已下发取出「${foodName(item.food_tag_id)}」任务…`);
           try {
             const resp = await fetch("/api/retrieve", {
               method: "POST",
@@ -188,11 +350,13 @@ function renderPlan() {
               signal: AbortSignal.timeout(5000),
             });
             const data = await resp.json().catch(() => ({}));
-            show(byId("plan-notice"), data.message || `已下发取出 ${foodName(item.food_tag_id)} 任务`);
+            if (!resp.ok) {
+              retrievingTag = null;
+              setStickyNotice(data.message || `取出「${foodName(item.food_tag_id)}」未受理`);
+            }
           } catch {
-            show(byId("plan-notice"), `下发取出 ${foodName(item.food_tag_id)} 失败`);
-          } finally {
-            retBtn.disabled = false;
+            retrievingTag = null;
+            setStickyNotice(`下发取出「${foodName(item.food_tag_id)}」失败`);
           }
         });
         rowBtns.append(retBtn);
@@ -215,13 +379,13 @@ function renderPlan() {
           });
           const data = await resp.json().catch(() => null);
           if (resp.ok) {
+            setStickyNotice(`已移除「${foodName(item.food_tag_id)}」记录。`);
             applyView({...state, plan: data});
-            show(byId("plan-notice"), `已移除「${foodName(item.food_tag_id)}」记录。`);
           } else {
-            show(byId("plan-notice"), data?.message || "删除记录失败");
+            setStickyNotice(data?.message || "删除记录失败");
           }
         } catch {
-          show(byId("plan-notice"), "网络异常，删除记录失败");
+          setStickyNotice("网络异常，删除记录失败");
         } finally {
           delBtn.disabled = false;
         }
@@ -238,15 +402,20 @@ function renderPlan() {
       planLive.append(row);
     }
   }
+  updateOvertimeLabels();
   planLive.hidden = !plan;
   byId("plan-empty").hidden = Boolean(plan || draft.length);
   const totalCount = (plan?.items.length ?? 0) + draft.length;
   byId("plan-count").textContent = `${totalCount} 道`;
-  const due = plan?.items.filter(item => item.status === "ready").map(item => foodName(item.food_tag_id)) ?? [];
-  show(byId("plan-notice"), [
-    plan?.paused ? "本轮任务失败，待下锅食材已暂停。" : "",
-    due.length ? `${due.join("、")}计时到点，请检查后取用。` : "",
-  ].filter(Boolean).join(" "));
+  const due = plan?.items.filter(item => item.status === "ready" && activeRetTag !== item.food_tag_id).map(item => foodName(item.food_tag_id)) ?? [];
+  if (Date.now() < noticeStickyUntil && noticeStickyText) {
+    show(byId("plan-notice"), noticeStickyText);
+  } else {
+    show(byId("plan-notice"), [
+      plan?.paused ? "本轮任务失败，待下锅食材已暂停。" : "",
+      due.length ? `${due.join("、")}计时到点，请检查后取用。` : "",
+    ].filter(Boolean).join(" "));
+  }
 }
 
 function moveDraft(index, offset) {
@@ -411,8 +580,13 @@ async function loadMenu() {
     const card = element("button", "dish-card");
     card.type = "button";
     card.setAttribute("aria-label", `${item.name} Tag ${item.food_tag_id}`);
-    const symbol = dishIcons.get(item.name) ?? (/牛|肉|羊|猪/.test(item.name) ? "🥩" :
-      /菇|菌/.test(item.name) ? "🍄" : /菜|笋/.test(item.name) ? "🥬" : "🍲");
+    const symbol = dishIcons.get(item.name) ?? (/鸡|鸭|鹅|ikun/i.test(item.name) ? "🍗" :
+      /虾|蟹|贝/.test(item.name) ? "🦐" :
+      /牛|肉|羊|猪/.test(item.name) ? "🥩" :
+      /丸|滑/.test(item.name) ? "🍢" :
+      /菇|菌/.test(item.name) ? "🍄" :
+      /菜|笋|藕/.test(item.name) ? "🥬" :
+      /豆|腐/.test(item.name) ? "🧈" : "🍲");
     const art = element("span", "dish-art", symbol);
     const add = element("span", "dish-add", "+");
     art.setAttribute("aria-hidden", "true");
@@ -524,11 +698,52 @@ order.addEventListener("submit", event => {
 
 dialog.addEventListener("close", () => {
   if (dialog.returnValue !== "confirm" || start.disabled) return;
+  unlockAudio();
   send("/api/plan", {
     plan_id: makeId(),
     items: draft.map(item => ({...item, task_id: makeId()})),
   });
 });
+
+if (soundToggleBtn) {
+  updateSoundButton();
+  soundToggleBtn.addEventListener("click", () => {
+    soundEnabled = !soundEnabled;
+    try { window.localStorage.setItem(SOUND_STORAGE_KEY, String(soundEnabled)); } catch {}
+    updateSoundButton();
+    if (soundEnabled) playReadyChime();
+  });
+}
+
+if (clearFinishedBtn) {
+  clearFinishedBtn.addEventListener("click", async () => {
+    clearFinishedBtn.disabled = true;
+    try {
+      const resp = await fetch("/api/plan/clear_finished", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: "{}",
+        signal: AbortSignal.timeout(5000),
+      });
+      const data = await resp.json().catch(() => null);
+      if (resp.ok) {
+        setStickyNotice("已清空已结束记录。", 2000);
+        applyView({...state, plan: data});
+      }
+    } catch {
+      setStickyNotice("清空记录失败，请重试。");
+    } finally {
+      clearFinishedBtn.disabled = false;
+    }
+  });
+}
+
+if (collapseMenuConfigBtn && menuConfigPanel && toggleMenuConfig) {
+  collapseMenuConfigBtn.addEventListener("click", () => {
+    menuConfigPanel.hidden = true;
+    toggleMenuConfig.setAttribute("aria-expanded", "false");
+  });
+}
 
 retry.addEventListener("click", () => {
   if (retry.disabled) return;
@@ -650,4 +865,5 @@ if (menuConfigPanel) {
   });
 }
 
+window.setInterval(updateOvertimeLabels, 1000);
 poll();

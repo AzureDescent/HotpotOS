@@ -6,6 +6,7 @@ const chatMode = document.querySelector("#chat-mode");
 const chatPending = document.querySelector("#chat-pending");
 const chatError = document.querySelector("#chat-error");
 const chatPrompts = document.querySelectorAll(".chat-prompts button:not(#chat-nudge)");
+const chatFoodPrompt = document.querySelector("#chat-food-prompt");
 const chatNudge = document.querySelector("#chat-nudge");
 const personaButtons = document.querySelectorAll(".persona-btn");
 const personaHint = document.querySelector("#chat-persona-hint");
@@ -198,6 +199,10 @@ function handleStateUpdate(detail) {
   latestDetail = detail;
   if (!detail) return;
   const {state, ingredients = [], draft = []} = detail;
+  if (chatFoodPrompt) {
+    const focusName = currentFoodName(detail) || ingredients[0]?.name || "肥牛卷";
+    chatFoodPrompt.textContent = `${focusName}怎么吃？`;
+  }
   const byTag = new Map(ingredients.map(item => [item.food_tag_id, item.name]));
 
   // Track seen state keys even in quiet mode so toggling later doesn't replay old events.

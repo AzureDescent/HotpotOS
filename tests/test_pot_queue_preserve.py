@@ -116,6 +116,29 @@ class PotQueuePreserveTest(unittest.TestCase):
                 slots = json.loads(slots_path.read_text(encoding="utf-8"))
                 self.assertEqual(slots["occupied"], {"left": 1})
                 self.assertFalse(self.tasks._busy())
+
+                # Verify clear_finished removes retrieved/failed/skipped while keeping timing
+                t2, t3 = _uid(), _uid()
+                p2 = {
+                    "plan_id": _uid(),
+                    "items": [
+                        {"task_id": t2, "food_tag_id": 3, "cook_seconds": 20},
+                        {"task_id": t3, "food_tag_id": 1, "cook_seconds": 20},
+                    ],
+                }
+                self.tasks.create_plan(parse_plan(p2, self.menu), self.client)
+                self.tasks.advance_plan(self.client)
+                self.tasks.receive_feedback({"task_id": t2, "food_tag_id": 3, "status": "succeeded"})
+                self.tasks.advance_plan(self.client)
+                self.tasks.receive_feedback({"task_id": t3, "food_tag_id": 1, "status": "failed"})
+                req_clr = Request(
+                    f"{base}/api/plan/clear_finished",
+                    data=b"{}",
+                    headers={"Content-Type": "application/json"},
+                )
+                with urlopen(req_clr) as resp:
+                    cleared = json.loads(resp.read().decode("utf-8"))
+                    self.assertEqual([r["task_id"] for r in cleared["items"]], [t2])
             finally:
                 server.shutdown()
                 server.server_close()

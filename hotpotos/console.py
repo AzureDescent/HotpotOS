@@ -180,6 +180,23 @@ class ConsoleTasks:
         with self._lock:
             return HTTPStatus.OK, self._plan_snapshot()
 
+    def clear_finished(self):
+        with self._lock:
+            if not self._plan:
+                return HTTPStatus.OK, None
+            finished = {"retrieved", "failed", "rejected", "skipped"}
+            kept = []
+            for item in self._plan["items"]:
+                tid = item["task_id"]
+                snap = self._snapshot(self._tasks[tid])
+                if snap["status"] in finished and tid not in self._cook_deadlines:
+                    continue
+                kept.append(item)
+            self._plan["items"] = kept
+            if not kept:
+                self._plan = None
+            return HTTPStatus.OK, self._plan_snapshot()
+
     def cancel_pending(self, plan_id):
         with self._lock:
             if not self._plan or self._plan["plan_id"] != plan_id:
@@ -366,7 +383,7 @@ class ConsoleHandler(BaseHTTPRequestHandler):
         if self.path == "/api/chat/proactive":
             self.proactive_chat()
             return
-        if self.path in {"/api/plan", "/api/plan/cancel", "/api/plan/item/delete"}:
+        if self.path in {"/api/plan", "/api/plan/cancel", "/api/plan/item/delete", "/api/plan/clear_finished"}:
             self.handle_plan()
             return
         if self.path == "/api/ingredients":
@@ -471,6 +488,8 @@ class ConsoleHandler(BaseHTTPRequestHandler):
                     force=force,
                     pot_slots_path=pot_slots_path,
                 )
+            elif self.path == "/api/plan/clear_finished":
+                status, result = self.server.tasks.clear_finished()
             else:
                 if not isinstance(payload, dict) or payload.keys() != {"plan_id"}:
                     raise ValueError
