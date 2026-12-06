@@ -65,10 +65,13 @@ class PotSlotScheduler:
         return ordered
 
     def _build_release_pose(self, pot_pose_base: Pose, item: dict) -> Pose:
-        pos = list(item["position_m"])
+        pos = [float(v) for v in item["position_m"][:3]]
+        tag_off = item.get("tag_offset_m") or [0.0, 0.0, 0.0]
+        if isinstance(tag_off, list) and len(tag_off) == 3:
+            pos = [pos[i] + float(tag_off[i]) for i in range(3)]
         z_off = float(item.get("z_offset_m", 0.0))
         rel = Pose(
-            (float(pos[0]), float(pos[1]), float(pos[2])),
+            (pos[0], pos[1], pos[2]),
             tuple(float(v) for v in item["orientation_xyzw"]),
         )
         release = compose_poses(pot_pose_base, rel)
