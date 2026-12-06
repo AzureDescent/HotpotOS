@@ -179,8 +179,6 @@ class GlobalPlanner:
 
             enter("DETECT", "look_at_food")
             food = self._observe(food_tag_id, cfg.food_view_joints_rad, "食材", move)
-            enter("DETECT", "return_from_detection")
-            self.control.go_home(**move)
 
             enter("MOVE_TO_FOOD")
             grasp = compose_poses(food, cfg.tag_to_grasp)

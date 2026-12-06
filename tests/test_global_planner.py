@@ -79,7 +79,7 @@ class GlobalPlannerTest(unittest.TestCase):
             [(item["stage"], item.get("sub_stage")) for item in self.progress],
             [
                 ("DETECT", "look_at_pot"), ("DETECT", "look_at_food"),
-                ("DETECT", "return_from_detection"), ("MOVE_TO_FOOD", None),
+                ("MOVE_TO_FOOD", None),
                 ("GRAB", None), ("MOVE_TO_POT", None), ("RELEASE", None),
                 ("RETURN", "retreat"), ("RETURN", "go_home"),
             ],
@@ -89,18 +89,18 @@ class GlobalPlannerTest(unittest.TestCase):
             [call[0] for call in calls],
             [
                 "move_joints", "detect", "transform", "move_joints", "detect", "transform",
-                "go_home", "execute", "gripper", "execute", "gripper", "execute", "go_home",
+                "execute", "gripper", "execute", "gripper", "execute", "go_home",
             ],
         )
         self.assertEqual(calls[1], ("detect", 10.0, (POT_TAG,), 2.0))
         self.assertEqual(calls[2], ("transform", CAMERA_POSE, 10.25, 3.0))
         self.assertEqual(calls[4], ("detect", 20.0, (FOOD_TAG,), 2.0))
         self.assertEqual(calls[5], ("transform", CAMERA_POSE, 20.75, 3.0))
-        self.assertEqual(calls[8], ("gripper", True, 3.0))
-        self.assertEqual(calls[10], ("gripper", False, 3.0))
-        approach, grasp = calls[7][1]
-        lift, above_pot, release = calls[9][1]
-        retreat, = calls[11][1]
+        self.assertEqual(calls[7], ("gripper", True, 3.0))
+        self.assertEqual(calls[9], ("gripper", False, 3.0))
+        approach, grasp = calls[6][1]
+        lift, above_pot, release = calls[8][1]
+        retreat, = calls[10][1]
         self.assertAlmostEqual(grasp.position_m[0], 0.4)
         self.assertAlmostEqual(grasp.position_m[1], -0.06)
         self.assertAlmostEqual(release.position_m[1], 0.12)
@@ -112,7 +112,7 @@ class GlobalPlannerTest(unittest.TestCase):
         self.assertEqual(retreat.orientation_xyzw, release.orientation_xyzw)
         self.assertAlmostEqual(lift.position_m[2], 0.30)
         self.assertAlmostEqual(retreat.position_m[2], 0.30)
-        for index in (7, 9, 11):
+        for index in (6, 8, 10):
             self.assertEqual(
                 calls[index][2], {"frame": "base", "speed_ratio": 0.3, "timeout_sec": 3.0}
             )
