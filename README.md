@@ -76,7 +76,7 @@ flowchart LR
 | [`fatumfaith`](https://github.com/fatumfaith) | 队员 | 底层 `HotPotter` 仓库、PiPER-X 机械臂控制与夹取/移动/放置闭环、AprilTag 识别定位、后端调试界面、多模态识菜与实机节拍/触屏性能优化 |
 | `Nebulachenkejia` | 队员 | 相机固定支架等结构件 CAD 设计与 3D 打印机调试、MoveIt 运动规划调试、现场联合调试 |
 
-> **AI Native 开发历程**：团队通过 **Codex + ChatGPT** 与 **Antigravity + Gemini** 双平台并行开发，借助 [`AGENTS.md`](AGENTS.md) 与 [`docs/handover.md`](docs/handover.md) 实现上下文共享与接班协同，在 **24 小时内**完成原本预计需要 3 周的全流程开发与联调（约 80% 代码由 AI 生成，20% 由人工关键修正与实机排障）。完整证据链详见 [**AI Native 开发记录**](docs/ai-native-dev-log.md)。
+> **AI Native 开发历程**：团队通过 **Codex + ChatGPT** 与 **Antigravity + Gemini** 双平台并行开发，借助 [`AGENTS.md`](AGENTS.md) 与 [`docs/handover.md`](docs/handover.md) 实现上下文共享与接班协同——在 **48 小时赛程内（前 24H 连熬跑通基础功能、25–36H 推进优化与 Bonus 功能、最后 12H 调整、压测与准备）**完成原本预计需要 3 周的全流程开发（约 80% 代码由 AI 生成，20% 由人工关键修正与实机排障）。完整证据链详见 [**AI Native 开发记录**](docs/ai-native-dev-log.md)。
 
 ---
 
