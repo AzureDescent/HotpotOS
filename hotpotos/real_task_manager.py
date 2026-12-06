@@ -66,14 +66,15 @@ class PotSlotScheduler:
 
     def _build_release_pose(self, pot_pose_base: Pose, item: dict) -> Pose:
         pos = [float(v) for v in item["position_m"][:3]]
-        tag_off = item.get("tag_offset_m") or [0.0, 0.0, 0.0]
-        if isinstance(tag_off, list) and len(tag_off) == 3:
-            pos = [pos[i] + float(tag_off[i]) for i in range(3)]
-        z_off = float(item.get("z_offset_m", 0.0))
         rel = Pose(
             (pos[0], pos[1], pos[2]),
             tuple(float(v) for v in item["orientation_xyzw"]),
         )
+        tag_off = item.get("tag_offset_m") or [0.0, 0.0, 0.0]
+        if isinstance(tag_off, list) and len(tag_off) == 3 and any(abs(float(v)) > 1e-6 for v in tag_off):
+            # 在放置目标 AprilTag 自身坐标系下右乘偏置（平放滤网 tag 的 +Z 竖直朝上，XY 为水平方向）
+            rel = compose_poses(rel, Pose((float(tag_off[0]), float(tag_off[1]), float(tag_off[2])), (0.0, 0.0, 0.0, 1.0)))
+        z_off = float(item.get("z_offset_m", 0.0))
         release = compose_poses(pot_pose_base, rel)
         if abs(z_off) > 1e-6:
             # z_offset_m 沿世界竖直 +Z 叠加，避免被锅 tag 倾角带偏
