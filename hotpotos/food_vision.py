@@ -12,6 +12,8 @@ from typing import Any
 
 GLM_API_URL = "https://open.bigmodel.cn/api/paas/v4/chat/completions"
 DEFAULT_GLM_MODEL = "glm-4v-flash"
+DEEPSEEK_API_URL = "https://api.deepseek.com/chat/completions"
+DEFAULT_DEEPSEEK_VISION_MODEL = "deepseek-flash"
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
 
@@ -279,12 +281,34 @@ def recognize_dishes_from_snapshot(
     if not food_detections:
         raise FoodVisionError("画面中未检测到任何食材 AprilTag，请调整菜品位置或检查 food_view 视野后重试")
 
-    resolved_key = (api_key or "").strip() or load_env_value("GLM_API_KEY")
-    if not resolved_key:
-        raise FoodVisionError("未配置 GLM_API_KEY（请在项目根目录 .env 文件或环境变量中设置）")
+    explicit_key = (api_key or "").strip()
+    deepseek_key = load_env_value("DEEPSEEK_API_KEY")
+    glm_key = load_env_value("GLM_API_KEY")
 
-    chosen_model = (model or "").strip() or load_env_value("GLM_VISION_MODEL") or DEFAULT_GLM_MODEL
-    endpoint = (api_url or "").strip() or load_env_value("GLM_API_URL") or GLM_API_URL
+    if explicit_key:
+        resolved_key = explicit_key
+        chosen_model = (model or "").strip() or load_env_value("VISION_MODEL") or load_env_value("GLM_VISION_MODEL") or DEFAULT_GLM_MODEL
+        endpoint = (api_url or "").strip() or load_env_value("VISION_API_URL") or load_env_value("GLM_API_URL") or GLM_API_URL
+    elif deepseek_key:
+        resolved_key = deepseek_key
+        chosen_model = (
+            (model or "").strip()
+            or load_env_value("DEEPSEEK_VISION_MODEL")
+            or load_env_value("VISION_MODEL")
+            or DEFAULT_DEEPSEEK_VISION_MODEL
+        )
+        endpoint = (
+            (api_url or "").strip()
+            or load_env_value("DEEPSEEK_API_URL")
+            or load_env_value("VISION_API_URL")
+            or DEEPSEEK_API_URL
+        )
+    elif glm_key:
+        resolved_key = glm_key
+        chosen_model = (model or "").strip() or load_env_value("GLM_VISION_MODEL") or load_env_value("VISION_MODEL") or DEFAULT_GLM_MODEL
+        endpoint = (api_url or "").strip() or load_env_value("GLM_API_URL") or load_env_value("VISION_API_URL") or GLM_API_URL
+    else:
+        raise FoodVisionError("未配置 DEEPSEEK_API_KEY 或 GLM_API_KEY（请在项目根目录 .env 文件或环境变量中设置）")
 
     payload = {
         "model": chosen_model,

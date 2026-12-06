@@ -131,6 +131,34 @@ class FoodVisionTest(unittest.TestCase):
         with self.assertRaises(FoodVisionError):
             recognize_dishes_from_snapshot(snapshot, api_key="dummy-key")
 
+    def test_prefers_deepseek_flash_when_deepseek_api_key_present(self) -> None:
+        snapshot = {
+            "ok": True,
+            "image_b64": "aGVsbG8=",
+            "width": 640,
+            "height": 480,
+            "pot_tag_id": 2,
+            "detections": [{"id": 3, "center_px": [200, 200], "bbox_px": [160, 160, 240, 240]}],
+        }
+        fake_ds = {
+            "choices": [
+                {
+                    "message": {
+                        "content": json.dumps(
+                            {"items": [{"food_tag_id": 3, "name": "橙子", "cook_seconds": 15, "reason": "水果演示"}]}
+                        )
+                    }
+                }
+            ]
+        }
+        with patch.dict("os.environ", {"DEEPSEEK_API_KEY": "sk-ds-test"}, clear=False):
+            with patch("urllib.request.urlopen", return_value=_FakeResponse(fake_ds)) as mock_open:
+                res = recognize_dishes_from_snapshot(snapshot)
+        req = mock_open.call_args[0][0]
+        self.assertEqual(req.full_url, "https://api.deepseek.com/chat/completions")
+        self.assertEqual(res["model"], "deepseek-flash")
+        self.assertEqual(res["items"][0]["name"], "橙子")
+
 
 if __name__ == "__main__":
     unittest.main()
