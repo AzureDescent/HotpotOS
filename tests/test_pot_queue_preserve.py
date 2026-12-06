@@ -139,6 +139,9 @@ class PotQueuePreserveTest(unittest.TestCase):
                 with urlopen(req_clr) as resp:
                     cleared = json.loads(resp.read().decode("utf-8"))
                     self.assertEqual([r["task_id"] for r in cleared["items"]], [t2])
+                with urlopen(f"{base}/?_refresh=123", timeout=2) as resp:
+                    self.assertEqual(resp.status, 200)
+                    self.assertIn("force-refresh", resp.read().decode("utf-8"))
             finally:
                 server.shutdown()
                 server.server_close()

@@ -34,6 +34,7 @@ const collapseMenuConfigBtn = byId("collapse-menu-config");
 const saveMenuConfigBtn = byId("save-menu-config");
 const soundToggleBtn = byId("sound-toggle");
 const clearFinishedBtn = byId("clear-finished");
+const forceRefreshBtn = byId("force-refresh");
 const monitorPanel = document.querySelector(".monitor");
 
 const ingredients = new Map();
@@ -735,6 +736,31 @@ if (clearFinishedBtn) {
     } finally {
       clearFinishedBtn.disabled = false;
     }
+  });
+}
+
+if (new URLSearchParams(window.location.search).has("_refresh")) {
+  const cleanUrl = new URL(window.location.href);
+  cleanUrl.searchParams.delete("_refresh");
+  window.history.replaceState(null, "", cleanUrl.toString());
+}
+
+if (forceRefreshBtn) {
+  forceRefreshBtn.addEventListener("click", async () => {
+    forceRefreshBtn.disabled = true;
+    forceRefreshBtn.textContent = "刷新中…";
+    await Promise.race([
+      Promise.allSettled([
+        fetch("/", {cache: "reload"}),
+        fetch("/style.css", {cache: "reload"}),
+        fetch("/console.js", {cache: "reload"}),
+        fetch("/chat.js", {cache: "reload"}),
+      ]),
+      new Promise(resolve => setTimeout(resolve, 450)),
+    ]);
+    const nextUrl = new URL(window.location.href);
+    nextUrl.searchParams.set("_refresh", String(Date.now()));
+    window.location.replace(nextUrl.toString());
   });
 }
 

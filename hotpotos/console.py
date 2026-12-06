@@ -11,6 +11,7 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Event, Lock, Thread
+from urllib.parse import urlparse
 
 from hotpotos.chat import ChatAssistant, describe_task, parse_chat, parse_persona, parse_proactive
 from hotpotos.menu import DEMO_MENU, SINGLE_FOOD_DEMO, parse_menu, parse_plan
@@ -351,15 +352,16 @@ class ConsoleHandler(BaseHTTPRequestHandler):
         self.send_content(status, json.dumps(value, ensure_ascii=False).encode(), "application/json")
 
     def do_GET(self):
-        if self.path == "/api/status":
+        path = urlparse(self.path).path
+        if path == "/api/status":
             self.send_json(HTTPStatus.OK, {
                 **self.server.tasks.dashboard(),
                 "mode": self.server.mode,
                 "manager_ready": self.server.task_client.ready(),
             })
-        elif self.path == "/api/ingredients":
+        elif path == "/api/ingredients":
             self.send_json(HTTPStatus.OK, list(self.server.menu.values()))
-        elif self.path == "/api/menu/config":
+        elif path == "/api/menu/config":
             planner_path = getattr(self.server, "planner_config_path", None)
             menu_path = getattr(self.server, "menu_path", None)
             self.send_json(HTTPStatus.OK, {
@@ -368,10 +370,10 @@ class ConsoleHandler(BaseHTTPRequestHandler):
                 "menu_path": str(menu_path) if menu_path else None,
                 "planner_config_path": str(planner_path) if planner_path and Path(planner_path).is_file() else None,
             })
-        elif self.path == "/api/chat":
+        elif path == "/api/chat":
             self.send_json(HTTPStatus.OK, {"mode": self.server.chat.mode})
-        elif self.path in ASSETS:
-            name, content_type = ASSETS[self.path]
+        elif path in ASSETS:
+            name, content_type = ASSETS[path]
             self.send_content(HTTPStatus.OK, (WEB / name).read_bytes(), content_type)
         else:
             self.send_error(HTTPStatus.NOT_FOUND)

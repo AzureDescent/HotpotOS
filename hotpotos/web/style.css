@@ -53,6 +53,8 @@ main.shell { padding: 1.05rem 0 2.5rem; }
   box-shadow: 0 3px 10px rgba(233, 72, 22, 0.25);
 }
 .wordmark-os { color: var(--orange); }
+.topbar-actions { display: inline-flex; align-items: center; gap: .75rem; }
+.topbar-refresh { min-height: 36px; padding: .28rem .72rem; font-size: .8rem; white-space: nowrap; }
 .event-mark { display: block; width: clamp(98px, 12vw, 158px); height: auto; }
 
 .hero {
@@ -264,6 +266,8 @@ dialog::backdrop { background: rgba(35, 20, 13, 0.56); }
 @media (max-width: 520px) {
   .shell { width: min(100% - 1.4rem, 1260px); }
   .topbar-inner { min-height: 54px; gap: .6rem; }
+  .topbar-actions { gap: .45rem; }
+  .topbar-refresh { min-height: 34px; padding: .22rem .55rem; font-size: .74rem; }
   main.shell { padding-top: .85rem; }
   .hero { min-height: 165px; border-radius: 14px; }
   .hero h1 { font-size: 2.35rem; }
