@@ -1111,6 +1111,7 @@ const aiScanStatus = byId("ai-scan-status");
 const aiScanPreviewWrap = byId("ai-scan-preview-wrap");
 const aiScanImg = byId("ai-scan-img");
 const aiScanRows = byId("ai-scan-rows");
+const aiScanSwapBtn = byId("ai-scan-swap");
 const aiScanRetryBtn = byId("ai-scan-retry");
 const aiScanCancelBtn = byId("ai-scan-cancel");
 const aiScanApplyBtn = byId("ai-scan-apply");
@@ -1124,9 +1125,14 @@ function setAiScanStatus(text, isError = false) {
 }
 
 function updateAiScanButtons() {
-  const hasRows = Boolean(aiScanRows && aiScanRows.querySelectorAll(".ai-scan-row").length > 0);
+  const rowCount = aiScanRows ? aiScanRows.querySelectorAll(".ai-scan-row").length : 0;
+  const hasRows = rowCount > 0;
   if (aiScanApplyBtn) aiScanApplyBtn.disabled = scanningMenu || !hasRows;
   if (aiScanRetryBtn) aiScanRetryBtn.disabled = scanningMenu;
+  if (aiScanSwapBtn) {
+    aiScanSwapBtn.hidden = rowCount < 2;
+    aiScanSwapBtn.disabled = scanningMenu;
+  }
   if (aiScanBtn) aiScanBtn.disabled = scanningMenu || Boolean(state?.plan?.active);
 }
 
@@ -1225,6 +1231,27 @@ async function runAiScan() {
 
 if (aiScanBtn && aiScanDialog) {
   aiScanBtn.addEventListener("click", () => runAiScan());
+}
+if (aiScanSwapBtn) {
+  aiScanSwapBtn.addEventListener("click", () => {
+    const rows = Array.from(aiScanRows?.querySelectorAll(".ai-scan-row") || []);
+    if (rows.length < 2) return;
+    const payloads = rows.map(r => ({
+      name: r.querySelector(".ai-scan-name")?.value || "",
+      sec: r.querySelector(".ai-scan-sec")?.value || "15",
+      reason: r.querySelector(".ai-scan-reason")?.textContent || "",
+    }));
+    payloads.push(payloads.shift());
+    rows.forEach((r, idx) => {
+      const n = r.querySelector(".ai-scan-name");
+      const s = r.querySelector(".ai-scan-sec");
+      const rs = r.querySelector(".ai-scan-reason");
+      if (n) n.value = payloads[idx].name;
+      if (s) s.value = payloads[idx].sec;
+      if (rs) rs.textContent = payloads[idx].reason;
+    });
+    setAiScanStatus("已互换各 Tag 对应的菜品与秒数，请确认后点击「确认更新菜单」。");
+  });
 }
 if (aiScanRetryBtn) {
   aiScanRetryBtn.addEventListener("click", () => runAiScan());
