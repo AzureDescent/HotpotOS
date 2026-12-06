@@ -48,9 +48,11 @@ const subStageLabels = {
 const statusLabels = {
   idle: "等待选菜", submitted: "等待受理", unconfirmed: "受理待确认", accepted: "已受理",
   running: "执行中", succeeded: "回位完成", failed: "任务失败", rejected: "任务未受理",
-  queued: "待下锅", timing: "计时中", ready: "计时到点", skipped: "已取消",
+  queued: "待下锅", timing: "计时中", ready: "计时到点", retrieved: "已取出", skipped: "已取消",
 };
 const activeStatuses = new Set(["submitted", "unconfirmed", "accepted", "running"]);
+const armBusyStatuses = new Set(["queued", "submitted", "unconfirmed", "accepted", "running"]);
+const inPotStatuses = new Set(["queued", "submitted", "unconfirmed", "accepted", "running", "timing", "ready"]);
 const modeLabels = {mock: "模拟模式", "ros-mock": "ROS 2 模拟模式", ros: "ROS 2 实机模式"};
 
 let state = {status: "idle", plan: null};
@@ -90,14 +92,22 @@ function validDraft() {
 }
 
 function updateControls() {
-  const busy = state.plan?.active || activeStatuses.has(state.status);
-  const editable = !busy && !sending && !pendingPlan;
+  const armBusy = activeStatuses.has(state.status)
+    || Boolean(state.plan?.items.some(item => armBusyStatuses.has(item.status)));
+  const editable = !armBusy && !sending && !pendingPlan;
   const canSend = connected && state.manager_ready && !sending;
+  const inPotTags = new Set(
+    (state.plan?.items ?? [])
+      .filter(item => inPotStatuses.has(item.status))
+      .map(item => item.food_tag_id),
+  );
   for (const [tag, button] of menuButtons) {
+    const inPot = inPotTags.has(tag);
     const selected = draft.some(item => item.food_tag_id === tag);
-    button.disabled = !editable;
+    button.disabled = !editable || inPot;
     button.setAttribute("aria-pressed", String(selected));
-    button.querySelector(".dish-add").textContent = selected ? "✓" : "+";
+    button.dataset.inPot = String(inPot);
+    button.querySelector(".dish-add").textContent = inPot ? "锅" : (selected ? "✓" : "+");
   }
   for (const field of planDraft.querySelectorAll("button, input")) {
     field.disabled = !editable || field.dataset.unavailable === "true";
@@ -106,7 +116,7 @@ function updateControls() {
   retry.hidden = !canRetry;
   retry.textContent = pendingPlan ? "重试提交计划" : "重试当前任务";
   retry.disabled = !canSend;
-  start.hidden = Boolean(canRetry || busy);
+  start.hidden = Boolean(canRetry || armBusy);
   start.disabled = !canSend || !editable || !validDraft();
   cancelPending.hidden = !state.plan?.items.some(item => item.status === "queued");
   cancelPending.disabled = !connected || sending;
@@ -147,8 +157,10 @@ function planRow(item, index) {
 }
 
 function renderPlan() {
-  const plan = state.plan?.active || !draft.length ? state.plan : null;
-  const key = JSON.stringify(plan);
+  const plan = state.plan?.items?.length ? state.plan : null;
+  const armBusy = activeStatuses.has(state.status)
+    || Boolean(plan?.items.some(item => armBusyStatuses.has(item.status)));
+  const key = JSON.stringify({plan, armBusy});
   if (key !== renderedPlan) {
     renderedPlan = key;
     planLive.replaceChildren();
@@ -158,13 +170,14 @@ function renderPlan() {
       const label = item.status === "queued" && plan.paused ? "已暂停" : statusLabels[item.status];
       const detail = item.message || (activeStatuses.has(item.status) ? stageLabels[item.stage] : "");
       if (detail && detail !== label) body.append(element("span", "hint", detail));
-      const inactive = ["failed", "rejected", "skipped"].includes(item.status);
+      const inactive = ["failed", "rejected", "skipped", "retrieved"].includes(item.status);
       const time = inactive ? "—" : formatTime(item.remaining_seconds ?? item.cook_seconds);
       side.append(element("strong", "plan-time", time), element("span", "hint", label));
+      const rowBtns = element("div", "plan-item-btns");
       if (item.status === "timing" || item.status === "ready") {
         const retBtn = element("button", "secondary", "取出");
         retBtn.type = "button";
-        retBtn.style.marginTop = "4px";
+        retBtn.disabled = armBusy || sending;
         retBtn.addEventListener("click", async () => {
           retBtn.disabled = true;
           try {
@@ -182,8 +195,39 @@ function renderPlan() {
             retBtn.disabled = false;
           }
         });
-        side.append(retBtn);
+        rowBtns.append(retBtn);
       }
+      const delBtn = element("button", "secondary plan-force-del", "强制删除");
+      delBtn.type = "button";
+      delBtn.title = "移除此条记录并释放对应锅位占用";
+      delBtn.addEventListener("click", async () => {
+        const needConfirm = inPotStatuses.has(item.status);
+        if (needConfirm && !window.confirm(`确认强制删除「${foodName(item.food_tag_id)}」(Tag ${item.food_tag_id})？若在锅内将同步释放锅位占用。`)) {
+          return;
+        }
+        delBtn.disabled = true;
+        try {
+          const resp = await fetch("/api/plan/item/delete", {
+            method: "POST",
+            headers: {"Content-Type": "application/json"},
+            body: JSON.stringify({task_id: item.task_id, force: true}),
+            signal: AbortSignal.timeout(5000),
+          });
+          const data = await resp.json().catch(() => null);
+          if (resp.ok) {
+            applyView({...state, plan: data});
+            show(byId("plan-notice"), `已移除「${foodName(item.food_tag_id)}」记录。`);
+          } else {
+            show(byId("plan-notice"), data?.message || "删除记录失败");
+          }
+        } catch {
+          show(byId("plan-notice"), "网络异常，删除记录失败");
+        } finally {
+          delBtn.disabled = false;
+        }
+      });
+      rowBtns.append(delBtn);
+      side.append(rowBtns);
       if (item.status === "timing") {
         const meter = element("progress", "plan-meter");
         meter.max = item.cook_seconds;
@@ -196,7 +240,8 @@ function renderPlan() {
   }
   planLive.hidden = !plan;
   byId("plan-empty").hidden = Boolean(plan || draft.length);
-  byId("plan-count").textContent = `${plan?.items.length ?? draft.length} 道`;
+  const totalCount = (plan?.items.length ?? 0) + draft.length;
+  byId("plan-count").textContent = `${totalCount} 道`;
   const due = plan?.items.filter(item => item.status === "ready").map(item => foodName(item.food_tag_id)) ?? [];
   show(byId("plan-notice"), [
     plan?.paused ? "本轮任务失败，待下锅食材已暂停。" : "",

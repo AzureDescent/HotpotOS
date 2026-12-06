@@ -33,6 +33,30 @@ ASSETS = {
 }
 ACK_TIMEOUT_SECONDS = 3
 ACTIVE_PLAN_STATUSES = {"queued", "submitted", "unconfirmed", "accepted", "running", "timing"}
+ARM_BUSY_STATUSES = {"queued", "submitted", "unconfirmed", "accepted", "running"}
+
+
+def _free_pot_slot_by_food(pot_slots_path, food_tag_id):
+    if not pot_slots_path:
+        return False
+    path = Path(pot_slots_path)
+    if not path.is_file():
+        return False
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(raw, dict) or not isinstance(raw.get("occupied"), dict):
+            return False
+        occ = raw["occupied"]
+        freed = [k for k, v in occ.items() if int(v) == int(food_tag_id)]
+        if not freed:
+            return False
+        for k in freed:
+            del occ[k]
+        path.write_text(json.dumps(raw, ensure_ascii=False, indent=2), encoding="utf-8")
+        return True
+    except Exception as exc:
+        logging.warning("Failed to free pot slot in %s: %s", path, exc)
+        return False
 
 
 class ConsoleTasks:
@@ -43,7 +67,9 @@ class ConsoleTasks:
         self._tasks = {}
         self._ack_deadline = 0
         self._plan = None
+        self._last_submitted_plan = None
         self._cook_deadlines = {}
+        self._retrieve_tags = {}
 
     def _snapshot(self, task):
         if task["status"] == "submitted" and self._clock() >= self._ack_deadline:
@@ -79,28 +105,80 @@ class ConsoleTasks:
         }
 
     def _busy(self):
-        return self._current_id is not None and self._tasks[self._current_id]["status"] not in TERMINAL_STATUSES
+        return (
+            self._current_id is not None
+            and self._tasks[self._current_id]["status"] not in (TERMINAL_STATUSES | {"retrieved"})
+        )
+
+    def _arm_busy_locked(self, plan_snapshot=None):
+        if self._busy():
+            return True
+        if plan_snapshot:
+            return any(row["status"] in ARM_BUSY_STATUSES for row in plan_snapshot["items"])
+        return False
 
     def create_plan(self, plan, client):
         with self._lock:
-            if self._plan and self._plan["plan_id"] == plan["plan_id"]:
-                if plan == self._plan:
+            if self._last_submitted_plan and self._last_submitted_plan["plan_id"] == plan["plan_id"]:
+                if plan == self._last_submitted_plan:
                     return HTTPStatus.OK, self._plan_snapshot()
                 return HTTPStatus.CONFLICT, {"message": "该计划 ID 已用于其他食材"}
             previous = self._plan_snapshot()
-            if self._busy() or (previous and previous["active"]):
-                return HTTPStatus.CONFLICT, {"message": "请先处理当前计时计划"}
+            if self._arm_busy_locked(previous):
+                return HTTPStatus.CONFLICT, {"message": "机械臂正在执行下锅队列，请等本轮进锅后再追加"}
             if any(item["task_id"] in self._tasks for item in plan["items"]):
                 return HTTPStatus.CONFLICT, {"message": "计划含已使用的任务 ID"}
+            kept_items = [
+                {
+                    "task_id": row["task_id"],
+                    "food_tag_id": row["food_tag_id"],
+                    "cook_seconds": row["cook_seconds"],
+                }
+                for row in (previous["items"] if previous else [])
+                if row["status"] in {"timing", "ready"}
+            ]
+            in_pot_tags = {item["food_tag_id"] for item in kept_items}
+            dup_tags = [item["food_tag_id"] for item in plan["items"] if item["food_tag_id"] in in_pot_tags]
+            if dup_tags:
+                return HTTPStatus.CONFLICT, {
+                    "message": f"Tag {dup_tags[0]} 仍在锅内未取出，请先点击「取出」或「强制删除」后再下锅"
+                }
             if not client.ready():
                 return HTTPStatus.SERVICE_UNAVAILABLE, {"message": "等待 Task Manager 连接"}
-            self._plan = plan
-            self._cook_deadlines.clear()
+            kept_ids = {item["task_id"] for item in kept_items}
+            for tid in list(self._cook_deadlines):
+                if tid not in kept_ids:
+                    del self._cook_deadlines[tid]
+            self._last_submitted_plan = plan
+            self._plan = {"plan_id": plan["plan_id"], "items": kept_items + list(plan["items"])}
             for item in plan["items"]:
                 self._tasks[item["task_id"]] = {
                     "task_id": item["task_id"], "food_tag_id": item["food_tag_id"], "status": "queued",
                 }
             return HTTPStatus.ACCEPTED, self._plan_snapshot()
+
+    def delete_plan_item(self, task_id, *, force=False, pot_slots_path=None):
+        with self._lock:
+            if not self._plan:
+                return HTTPStatus.NOT_FOUND, {"message": "找不到该任务记录"}
+            target = next((item for item in self._plan["items"] if item["task_id"] == task_id), None)
+            if target is None:
+                return HTTPStatus.NOT_FOUND, {"message": "找不到该任务记录"}
+            snap = self._snapshot(self._tasks[task_id])
+            if snap["status"] in {"submitted", "unconfirmed", "accepted", "running"} and not force:
+                return HTTPStatus.CONFLICT, {"message": "该任务正在执行中，请使用强制删除"}
+            self._plan["items"] = [item for item in self._plan["items"] if item["task_id"] != task_id]
+            self._cook_deadlines.pop(task_id, None)
+            if snap["status"] not in TERMINAL_STATUSES:
+                self._tasks[task_id]["status"] = "skipped"
+            if self._current_id == task_id:
+                self._current_id = None
+            if not self._plan["items"]:
+                self._plan = None
+            food_tag_id = target["food_tag_id"]
+        _free_pot_slot_by_food(pot_slots_path, food_tag_id)
+        with self._lock:
+            return HTTPStatus.OK, self._plan_snapshot()
 
     def cancel_pending(self, plan_id):
         with self._lock:
@@ -141,10 +219,12 @@ class ConsoleTasks:
                     return HTTPStatus.OK, snapshot
             else:
                 plan = self._plan_snapshot()
-                if self._busy() or (plan and plan["active"]):
-                    return HTTPStatus.CONFLICT, {"message": "请等待当前任务的结果"}
+                if self._arm_busy_locked(plan):
+                    return HTTPStatus.CONFLICT, {"message": "请等待当前机械臂动作完成后再操作"}
             if not client.ready():
                 return HTTPStatus.SERVICE_UNAVAILABLE, {"message": "等待 Task Manager 连接"}
+            if request.get("action") == "retrieve":
+                self._retrieve_tags[task_id] = request["food_tag_id"]
             self._prepare_send(request)
         self._send(request, client)
         with self._lock:
@@ -198,10 +278,19 @@ class ConsoleTasks:
                 **details,
             }
             if status == "succeeded" and self._plan is not None:
-                for item in self._plan["items"]:
-                    if item["task_id"] == task_id:
-                        self._cook_deadlines[task_id] = self._clock() + item["cook_seconds"]
-                        break
+                retrieved_tag = self._retrieve_tags.pop(task_id, None)
+                if retrieved_tag is not None:
+                    for item in self._plan["items"]:
+                        if item["food_tag_id"] == retrieved_tag and item["task_id"] in self._cook_deadlines:
+                            self._cook_deadlines.pop(item["task_id"], None)
+                            self._tasks[item["task_id"]]["status"] = "retrieved"
+                else:
+                    for item in self._plan["items"]:
+                        if item["task_id"] == task_id:
+                            self._cook_deadlines[task_id] = self._clock() + item["cook_seconds"]
+                            break
+            elif status in {"failed", "rejected"}:
+                self._retrieve_tags.pop(task_id, None)
 
 
 def _read_pot_tag_id(planner_path):
@@ -277,7 +366,7 @@ class ConsoleHandler(BaseHTTPRequestHandler):
         if self.path == "/api/chat/proactive":
             self.proactive_chat()
             return
-        if self.path in {"/api/plan", "/api/plan/cancel"}:
+        if self.path in {"/api/plan", "/api/plan/cancel", "/api/plan/item/delete"}:
             self.handle_plan()
             return
         if self.path == "/api/ingredients":
@@ -372,12 +461,22 @@ class ConsoleHandler(BaseHTTPRequestHandler):
             if self.path == "/api/plan":
                 plan = parse_plan(payload, self.server.menu)
                 status, result = self.server.tasks.create_plan(plan, self.server.task_client)
+            elif self.path == "/api/plan/item/delete":
+                if not isinstance(payload, dict) or not {"task_id"}.issubset(payload.keys()) or (payload.keys() - {"task_id", "force"}):
+                    raise ValueError
+                force = bool(payload.get("force", False))
+                pot_slots_path = getattr(self.server, "pot_slots_path", None)
+                status, result = self.server.tasks.delete_plan_item(
+                    parse_task_id(payload["task_id"]),
+                    force=force,
+                    pot_slots_path=pot_slots_path,
+                )
             else:
                 if not isinstance(payload, dict) or payload.keys() != {"plan_id"}:
                     raise ValueError
                 status, result = self.server.tasks.cancel_pending(parse_task_id(payload["plan_id"]))
         except (ValueError, RecursionError):
-            self.send_json(HTTPStatus.BAD_REQUEST, {"message": "食材或计时时长无效"})
+            self.send_json(HTTPStatus.BAD_REQUEST, {"message": "食材、任务 ID 或计时时长无效"})
             return
         self.send_json(status, result)
 
@@ -479,6 +578,10 @@ def main():
         server.menu = menu
         server.menu_path = args.menu or (default_menu_json if args.mode != "mock" else None)
         server.planner_config_path = args.planner_config or (default_planner_cfg if args.mode != "mock" else None)
+        server.pot_slots_path = (
+            Path.home() / "Workspace" / "HotPotter" / "config" / "pot_slots_state.json"
+            if args.mode != "mock" else None
+        )
         server.chat = ChatAssistant()
         stop_queue = Event()
         queue_worker = Thread(target=run_plan_queue, args=(tasks, client, stop_queue), daemon=True)

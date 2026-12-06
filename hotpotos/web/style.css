@@ -107,6 +107,12 @@ h2 { font-size: clamp(1.15rem, 2.15vw, 1.48rem); line-height: 1.22; letter-spaci
 .dish-copy small { color: var(--muted); font-weight: 500; font-size: .74rem; white-space: nowrap; }
 .dish-add { display: grid; place-items: center; width: 25px; height: 25px; border-radius: 7px; color: var(--dark-orange); background: var(--orange-soft); font-size: 1.05rem; font-weight: 600; }
 .dish-card[aria-pressed="true"] .dish-add { color: #fff; background: #b63210; }
+.dish-card[data-in-pot="true"] { border-style: dashed; background: #faf5ef; }
+.dish-card[data-in-pot="true"] .dish-add { color: #7a452c; background: #f3e9dd; font-size: .72rem; }
+.plan-item-btns { display: flex; gap: .32rem; flex-wrap: wrap; justify-content: end; margin-top: .25rem; }
+.plan-item-btns button { min-height: 28px; padding: .16rem .48rem; font-size: .74rem; border-radius: 6px; }
+.plan-force-del { color: #ab3118; border-color: #e9c2b8; }
+.plan-force-del:hover:not(:disabled) { background: #fdeae5; }
 
 .monitor { background: #251c17; color: #fff6eb; border-color: #251c17; }
 .monitor .section-heading { gap: .55rem; }
