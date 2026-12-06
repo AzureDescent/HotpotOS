@@ -2180,14 +2180,17 @@ class HotpotOSBackend(Node):
                 x1, y1, x2, y2 = min(xs), min(ys), max(xs), max(ys)
                 bbox_px = [round(x1, 1), round(y1, 1), round(x2, 1), round(y2, 1)]
                 pts = np.array(corners_px, dtype=np.int32).reshape(4, 2)
-                cv2.polylines(img, [pts], True, (0, 235, 130), 3, cv2.LINE_AA)
+                cv2.polylines(img, [pts], True, (0, 235, 130), 2, cv2.LINE_AA)
                 label = f"TAG #{tid}"
                 font = cv2.FONT_HERSHEY_SIMPLEX
-                (tw, th), _ = cv2.getTextSize(label, font, 0.72, 2)
-                lx = int(max(4, min(out_w - tw - 12, x1)))
-                ly = int(max(th + 10, y1 - 8))
-                cv2.rectangle(img, (lx - 4, ly - th - 6), (lx + tw + 6, ly + 4), (16, 185, 129), -1)
-                cv2.putText(img, label, (lx, ly - 1), font, 0.72, (10, 18, 16), 2, cv2.LINE_AA)
+                (tw, th), _ = cv2.getTextSize(label, font, 0.58, 2)
+                # 标签文字画在 Tag 下方（支架一侧），避免遮挡 Tag 上方/后方滤网里的真实食材
+                lx = int(max(4, min(out_w - tw - 10, cx - tw / 2.0)))
+                ly = int(min(out_h - 6, y2 + th + 10))
+                if ly > out_h - 6:
+                    ly = int(max(th + 8, y1 - 8))
+                cv2.rectangle(img, (lx - 4, ly - th - 5), (lx + tw + 5, ly + 4), (16, 185, 129), -1)
+                cv2.putText(img, label, (lx, ly - 1), font, 0.58, (10, 18, 16), 2, cv2.LINE_AA)
 
             detections.append(
                 {
