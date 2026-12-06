@@ -232,6 +232,8 @@ class GlobalPlanner:
 
             enter("DETECT", "look_at_pot")
             food = self._observe(food_tag_id, cfg.pot_view_joints_rad, f"锅内食材 {food_tag_id}", move)
+            enter("DETECT", "return_from_detection")
+            self.control.go_home(**move)
 
             enter("OPEN_GRIPPER")
             self.control.gripper(closed=False, timeout_sec=cfg.motion_timeout_sec)
