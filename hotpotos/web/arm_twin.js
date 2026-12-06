@@ -352,8 +352,9 @@
     const hudCanvas = options.hudCanvas;
     const ctx = hudCanvas.getContext("2d");
     const isLocalHost = ["127.0.0.1", "localhost"].includes(window.location.hostname);
+    const isArmLinux = /aarch64|armv[678]|linux.*arm/i.test(`${navigator.userAgent} ${navigator.platform || ""}`);
     const glParam = new URLSearchParams(window.location.search).get("gl");
-    const disableWebGL = glParam === "0" || (isLocalHost && glParam !== "1");
+    const disableWebGL = glParam === "0" || ((isLocalHost || isArmLinux) && glParam !== "1");
     const glRenderer = disableWebGL ? null : createWebGLStlRenderer(glCanvas);
 
     let yaw = -0.82;
