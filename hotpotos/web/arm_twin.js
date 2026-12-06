@@ -767,18 +767,72 @@
       }
     }
 
+    function drawLiteArm(vp, fk, gripping, w, h) {
+      ctx.clearRect(0, 0, w, h);
+      const proj = pt => projectPoint(pt, vp, w, h);
+
+      // Minimal floor crosshair
+      ctx.strokeStyle = "rgba(148, 163, 184, 0.22)";
+      ctx.lineWidth = 1;
+      for (const v of [-0.3, 0, 0.3]) {
+        const a = proj([v, -0.35, 0]), b = proj([v, 0.35, 0]);
+        if (a && b) { ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke(); }
+        const c = proj([-0.35, v, 0]), d = proj([0.35, v, 0]);
+        if (c && d) { ctx.beginPath(); ctx.moveTo(c[0], c[1]); ctx.lineTo(d[0], d[1]); ctx.stroke(); }
+      }
+
+      // Simple 6-link capsule arm (zero shadows/gradients for instant CPU rendering)
+      const pts = fk.pts.map(proj);
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
+      const widths = [11, 9, 8, 7, 6, 5];
+      for (let i = 0; i < pts.length - 1; i++) {
+        const a = pts[i], b = pts[i + 1];
+        if (!a || !b) continue;
+        ctx.strokeStyle = i % 2 === 0 ? "#cbd5e1" : "#64748b";
+        ctx.lineWidth = widths[Math.min(i, widths.length - 1)];
+        ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
+      }
+      for (let i = 0; i < pts.length; i++) {
+        const p = pts[i];
+        if (!p) continue;
+        ctx.fillStyle = i === 0 ? "#475569" : "#ea580c";
+        ctx.beginPath(); ctx.arc(p[0], p[1], i === 0 ? 6 : 4.2, 0, Math.PI * 2); ctx.fill();
+      }
+
+      // Simple 2-finger gripper + TCP dot
+      const ls = proj(fk.jawLeftStart);
+      const lt = proj(fk.jawLeftTip);
+      const rs = proj(fk.jawRightStart);
+      const rt = proj(fk.jawRightTip);
+      const tcp = proj(fk.tcpPos);
+      ctx.strokeStyle = gripping ? "#ea580c" : "#0284c7";
+      ctx.lineWidth = 3.5;
+      if (ls && lt) { ctx.beginPath(); ctx.moveTo(ls[0], ls[1]); ctx.lineTo(lt[0], lt[1]); ctx.stroke(); }
+      if (rs && rt) { ctx.beginPath(); ctx.moveTo(rs[0], rs[1]); ctx.lineTo(rt[0], rt[1]); ctx.stroke(); }
+      if (ls && rs) { ctx.beginPath(); ctx.moveTo(ls[0], ls[1]); ctx.lineTo(rs[0], rs[1]); ctx.stroke(); }
+      if (tcp) {
+        ctx.fillStyle = gripping ? "#ea580c" : "#0284c7";
+        ctx.beginPath(); ctx.arc(tcp[0], tcp[1], 4.5, 0, Math.PI * 2); ctx.fill();
+      }
+    }
+
     let lastDrawAt = 0;
+    let lastLiteKey = "";
     function loop(nowMs) {
-      const minInterval = glRenderer ? (drag ? 50 : 100) : (drag ? 25 : 45);
+      const minInterval = glRenderer ? (drag ? 50 : 100) : (drag ? 33 : 66);
       if (nowMs - lastDrawAt < minInterval) {
         window.requestAnimationFrame(loop);
         return;
       }
       lastDrawAt = nowMs;
+      const alpha = glRenderer ? 0.24 : 0.65;
       for (let i = 0; i < 6; i++) {
-        displayJoints[i] += (targetJoints[i] - displayJoints[i]) * 0.24;
+        const diff = targetJoints[i] - displayJoints[i];
+        displayJoints[i] = Math.abs(diff) < 0.05 ? targetJoints[i] : displayJoints[i] + diff * alpha;
       }
-      displayGripper += (targetGripper - displayGripper) * 0.24;
+      const gDiff = targetGripper - displayGripper;
+      displayGripper = Math.abs(gDiff) < 0.2 ? targetGripper : displayGripper + gDiff * alpha;
 
       const w = hudCanvas.clientWidth;
       const h = hudCanvas.clientHeight;
@@ -786,6 +840,31 @@
         const dpr = 1;
         const bw = Math.floor(w * dpr);
         const bh = Math.floor(h * dpr);
+
+        if (!glRenderer) {
+          const liteKey = `${bw}x${bh}|${yaw.toFixed(2)},${pitch.toFixed(2)},${dist.toFixed(2)}|${displayJoints.map(v => v.toFixed(1)).join(",")}|${displayGripper.toFixed(0)}`;
+          if (liteKey === lastLiteKey) {
+            window.requestAnimationFrame(loop);
+            return;
+          }
+          lastLiteKey = liteKey;
+          if (hudCanvas.width !== bw || hudCanvas.height !== bh) {
+            hudCanvas.width = bw;
+            hudCanvas.height = bh;
+          }
+          ctx.setTransform(1, 0, 0, 1, 0, 0);
+          const eye = [
+            camTarget[0] + dist * Math.cos(pitch) * Math.cos(yaw),
+            camTarget[1] + dist * Math.cos(pitch) * Math.sin(yaw),
+            camTarget[2] + dist * Math.sin(pitch),
+          ];
+          const vp = m4Mul(perspective((40 * Math.PI) / 180, w / h, 0.04, 6.0), lookAtZUp(eye, camTarget));
+          const fk = computeURDF(displayJoints, displayGripper);
+          drawLiteArm(vp, fk, displayGripper < 35, w, h);
+          window.requestAnimationFrame(loop);
+          return;
+        }
+
         if (hudCanvas.width !== bw || hudCanvas.height !== bh) {
           hudCanvas.width = bw;
           hudCanvas.height = bh;

@@ -33,7 +33,7 @@ const defaultMenuConfigBtn = byId("default-menu-config");
 const resetMenuConfigBtn = byId("reset-menu-config");
 const collapseMenuConfigBtn = byId("collapse-menu-config");
 const saveMenuConfigBtn = byId("save-menu-config");
-const soundToggleBtn = byId("sound-toggle");
+const cookAllBtn = byId("cook-all-btn");
 const clearFinishedBtn = byId("clear-finished");
 const resetPlanBtn = byId("reset-plan");
 const forceRefreshBtn = byId("force-refresh");
@@ -190,44 +190,11 @@ function loadSoundPref() {
   }
 }
 
-function unlockAudio() {
-  if (!soundEnabled) return;
-  const Ctx = window.AudioContext || window.webkitAudioContext;
-  if (!Ctx) return;
-  if (!audioCtx) audioCtx = new Ctx();
-  if (audioCtx.state === "suspended") audioCtx.resume().catch(() => {});
-}
+function unlockAudio() {}
 
-function playReadyChime() {
-  if (!soundEnabled) return;
-  const Ctx = window.AudioContext || window.webkitAudioContext;
-  if (!Ctx) return;
-  try {
-    if (!audioCtx) audioCtx = new Ctx();
-    if (audioCtx.state === "suspended") audioCtx.resume().catch(() => {});
-    const now = audioCtx.currentTime;
-    for (const [offset, freq] of [[0, 1046.5], [0.14, 1318.5]]) {
-      const osc = audioCtx.createOscillator();
-      const gain = audioCtx.createGain();
-      osc.type = "sine";
-      osc.frequency.setValueAtTime(freq, now + offset);
-      gain.gain.setValueAtTime(0.0001, now + offset);
-      gain.gain.exponentialRampToValueAtTime(0.08, now + offset + 0.02);
-      gain.gain.exponentialRampToValueAtTime(0.0001, now + offset + 0.32);
-      osc.connect(gain).connect(audioCtx.destination);
-      osc.start(now + offset);
-      osc.stop(now + offset + 0.34);
-    }
-  } catch {
-    // Ignore audio blocked errors cleanly.
-  }
-}
+function playReadyChime() {}
 
-function updateSoundButton() {
-  if (!soundToggleBtn) return;
-  soundToggleBtn.setAttribute("aria-pressed", String(soundEnabled));
-  soundToggleBtn.textContent = soundEnabled ? "🔔 提示音：开" : "🔕 提示音：关";
-}
+function updateSoundButton() {}
 
 function setStickyNotice(message, ms = 2600) {
   noticeStickyText = message;
@@ -342,6 +309,14 @@ function updateControls() {
     ref.retrieveBtn.textContent = isRetrieving ? "🥢 拿取中…" : "🥢 拿取";
   }
 
+  if (cookAllBtn) {
+    const idleTags = Array.from(ingredients.keys()).filter(tag => {
+      const it = [...planItems].reverse().find(x => x.food_tag_id === tag);
+      return !(it && inPotStatuses.has(it.status));
+    });
+    cookAllBtn.disabled = !canSend || idleTags.length === 0;
+    cookAllBtn.textContent = idleTags.length > 0 ? `🍲 一键下锅 (${idleTags.length})` : "🍲 全部已下锅";
+  }
   if (resetPlanBtn) {
     resetPlanBtn.hidden = !planItems.length;
   }
@@ -859,13 +834,46 @@ if (order && dialog) {
   });
 }
 
-if (soundToggleBtn) {
-  updateSoundButton();
-  soundToggleBtn.addEventListener("click", () => {
-    soundEnabled = !soundEnabled;
-    try { window.localStorage.setItem(SOUND_STORAGE_KEY, String(soundEnabled)); } catch {}
-    updateSoundButton();
-    if (soundEnabled) playReadyChime();
+if (cookAllBtn) {
+  cookAllBtn.addEventListener("click", async () => {
+    const planItems = state.plan?.items ?? [];
+    const targets = Array.from(ingredients.values()).filter(item => {
+      const cur = [...planItems].reverse().find(x => x.food_tag_id === item.food_tag_id);
+      return !(cur && inPotStatuses.has(cur.status));
+    });
+    if (!targets.length) return;
+    show(error, "");
+    cookAllBtn.disabled = true;
+    let added = 0;
+    let lastPlan = state.plan;
+    for (const item of targets) {
+      const secs = dishCookSeconds.get(item.food_tag_id) ?? item.cook_seconds;
+      try {
+        const resp = await fetch("/api/dish/cook", {
+          method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({food_tag_id: item.food_tag_id, cook_seconds: secs}),
+          signal: AbortSignal.timeout(5000),
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (resp.ok) {
+          added += 1;
+          lastPlan = data;
+        } else {
+          show(error, data.message || `「${item.name}」入队失败`);
+          break;
+        }
+      } catch {
+        show(error, "网络异常，一键下锅未完成。");
+        break;
+      }
+    }
+    if (added > 0) {
+      setStickyNotice(`已一键下锅 ${added} 道食材，将依次入锅并到点自动取出！`, 3200);
+      applyView({...state, plan: lastPlan});
+    } else {
+      updateControls();
+    }
   });
 }
 
@@ -1429,7 +1437,7 @@ async function pollTelemetry() {
       // Next telemetry cycle will retry cleanly.
     }
   }
-  window.setTimeout(pollTelemetry, document.hidden ? 800 : 350);
+  window.setTimeout(pollTelemetry, document.hidden ? 800 : 200);
 }
 
 window.setInterval(updateOvertimeLabels, 1000);
