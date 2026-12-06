@@ -41,12 +41,16 @@ const monitorPanel = document.querySelector(".monitor");
 const twinGl = byId("twin-gl");
 const twinHud = byId("twin-hud");
 const twinSourceBadge = byId("twin-source-badge");
+const twinHardware = byId("twin-hardware");
+const twinTaskTitle = byId("twin-task-title");
+const twinSteps = byId("twin-steps");
 const twinCamBadge = byId("twin-cam-badge");
 const twinTagChips = byId("twin-tag-chips");
 const twinTcpReadout = byId("twin-tcp-readout");
 const twinJointsEl = byId("twin-joints");
 const twinExpandBtn = byId("twin-expand");
 const twinViewBtns = document.querySelectorAll(".twin-view-btn[data-view]");
+const twinThemeBtns = document.querySelectorAll(".twin-view-btn[data-theme-choice]");
 const twinViewer = (twinGl && twinHud && typeof window.createArmDigitalTwin === "function")
   ? window.createArmDigitalTwin({glCanvas: twinGl, hudCanvas: twinHud})
   : null;
@@ -173,6 +177,7 @@ function element(tag, className, text) {
 }
 
 function show(node, message) {
+  if (!node) return;
   if (node.textContent !== message) node.textContent = message;
   node.hidden = !message;
 }
@@ -353,26 +358,51 @@ function renderTask() {
   show(byId("mode"), modeLabels[state.mode] ?? "等待连接");
   show(byId("current-ingredient"), state.food_tag_id === undefined ? "" : foodName(state.food_tag_id));
   const status = byId("status");
-  show(status, statusLabels[state.status] ?? state.status);
-  status.dataset.status = state.status;
+  if (status) {
+    show(status, statusLabels[state.status] ?? state.status);
+    status.dataset.status = state.status;
+  }
   if (monitorPanel) {
     monitorPanel.dataset.busy = String(activeStatuses.has(state.status));
   }
-  const sequence = state.fsm === "retrieve_planner" ? RETRIEVE_STAGES : PLACE_STAGES;
+  const isRetrieve = state.fsm === "retrieve_planner";
+  const sequence = isRetrieve ? RETRIEVE_STAGES : PLACE_STAGES;
   const step = sequence.indexOf(state.stage);
   const progress = byId("progress");
-  progress.hidden = step < 0;
   let stepLabel = "";
-  if (step >= 0) {
-    progress.max = sequence.length;
-    if (state.status === "succeeded") {
-      progress.value = sequence.length;
-      stepLabel = `${sequence.length}/${sequence.length}`;
-    } else {
-      const subFrac = SUB_STAGE_FRACTIONS[state.sub_stage] ?? 0.5;
-      progress.value = Math.min(sequence.length, step + subFrac);
-      stepLabel = `${step + 1}/${sequence.length}`;
+  if (progress) {
+    progress.hidden = step < 0;
+    if (step >= 0) {
+      progress.max = sequence.length;
+      if (state.status === "succeeded") {
+        progress.value = sequence.length;
+        stepLabel = `${sequence.length}/${sequence.length}`;
+      } else {
+        const subFrac = SUB_STAGE_FRACTIONS[state.sub_stage] ?? 0.5;
+        progress.value = Math.min(sequence.length, step + subFrac);
+        stepLabel = `${step + 1}/${sequence.length}`;
+      }
     }
+  } else if (step >= 0) {
+    stepLabel = state.status === "succeeded" ? `${sequence.length}/${sequence.length}` : `${step + 1}/${sequence.length}`;
+  }
+  if (twinTaskTitle) {
+    if (state.food_tag_id !== undefined && activeStatuses.has(state.status)) {
+      twinTaskTitle.textContent = `${isRetrieve ? "拿取" : "下锅"}：${foodName(state.food_tag_id)}`;
+    } else if (state.food_tag_id !== undefined && state.status === "succeeded") {
+      twinTaskTitle.textContent = `已完成：${foodName(state.food_tag_id)}`;
+    } else {
+      twinTaskTitle.textContent = "待命中";
+    }
+  }
+  if (twinSteps) {
+    twinSteps.replaceChildren(...sequence.map((st, idx) => {
+      const li = element("li", "", stageLabels[st] ?? st);
+      if (state.status === "succeeded" || (step >= 0 && idx < step)) li.dataset.state = "done";
+      else if (step >= 0 && idx === step && activeStatuses.has(state.status)) li.dataset.state = "active";
+      else li.dataset.state = "pending";
+      return li;
+    }));
   }
   show(byId("stage"), [
     stepLabel ? `步骤 ${stepLabel}` : "",
@@ -380,7 +410,8 @@ function renderTask() {
     subStageLabels[state.sub_stage] ?? state.sub_stage,
   ].filter(Boolean).join(" · "));
   show(byId("task-message"), [state.message, state.error_code].filter(Boolean).join(" · "));
-  byId("task-detail").hidden = !state.task_id;
+  const taskDetail = byId("task-detail");
+  if (taskDetail) taskDetail.hidden = !state.task_id;
   show(byId("task-id"), state.task_id ? `任务 ID ${state.task_id}` : "");
   twinViewer?.setTaskState(state);
 }
@@ -1278,6 +1309,13 @@ function renderTelemetry(data) {
     twinSourceBadge.textContent = `${modeLabel} · ${kindLabel}`;
     twinSourceBadge.dataset.live = String(data?.source === "live");
   }
+  if (twinHardware) {
+    const isLive = data?.source === "live" && Boolean(data?.arm?.connected);
+    twinHardware.textContent = isLive
+      ? "机械臂在线 · CAN"
+      : (data?.source === "simulated" ? "模拟模式" : "等待机械臂连接");
+    twinHardware.dataset.live = String(isLive);
+  }
   if (twinCamBadge) {
     const camOk = Boolean(data?.camera?.image_ok && data?.camera?.detect_ready);
     twinCamBadge.hidden = !camOk;
@@ -1287,20 +1325,8 @@ function renderTelemetry(data) {
     }
   }
   if (twinTagChips) {
-    const tags = stats.rememberedTags || [];
-    if (!tags.length) {
-      twinTagChips.replaceChildren(element("span", "twin-tag-chip", "未发现 Tag"));
-    } else {
-      twinTagChips.replaceChildren(...tags.map(tag => {
-        const coords = Array.isArray(tag.base_mm)
-          ? `(${Math.round(tag.base_mm[0])},${Math.round(tag.base_mm[1])})`
-          : "";
-        const chip = element("span", "twin-tag-chip", `${tag.name} #${tag.id} ${coords}`);
-        chip.dataset.role = tag.role || "tag";
-        chip.dataset.live = String(Boolean(tag.live));
-        return chip;
-      }));
-    }
+    twinTagChips.hidden = true;
+    twinTagChips.replaceChildren();
   }
   if (twinTcpReadout) {
     const [tx, ty, tz] = stats.tcpMm;
@@ -1332,6 +1358,15 @@ if (twinViewer) {
     btn.addEventListener("click", () => {
       twinViewer.setPreset(btn.dataset.view);
       twinViewBtns.forEach(b => b.setAttribute("aria-pressed", String(b === btn)));
+    });
+  });
+}
+
+if (monitorPanel && twinThemeBtns.length) {
+  twinThemeBtns.forEach(btn => {
+    btn.addEventListener("click", () => {
+      monitorPanel.dataset.theme = btn.dataset.themeChoice || "light";
+      twinThemeBtns.forEach(b => b.setAttribute("aria-pressed", String(b === btn)));
     });
   });
 }
