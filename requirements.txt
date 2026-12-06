@@ -1,0 +1,16 @@
+# HotpotOS Python 依赖清单（除 ROS 2 Humble 系统包外）
+# 核心与后端控制服务（RDK S100 实机运行）
+numpy>=1.24.0
+opencv-python>=4.8.0
+PyYAML>=6.0
+piper_sdk>=0.6.0
+python-can>=4.0.0
+
+# 屏幕手眼标定求解器（calibration/solver.py）与工作空间检查（sim/check_workspace.py）
+scipy>=1.10.0
+
+# 注：
+# 1. ROS 2 相关模块（rclpy、cv_bridge、std_msgs、sensor_msgs、geometry_msgs、
+#    moveit_msgs、tf2_ros、orbbec_camera_msgs 等）随系统 ROS 2 Humble 及
+#    ros-humble-orbbec-camera / ros-humble-moveit 安装，不通过 pip 安装。
+# 2. 仅运行无硬件模拟控制台（python3 -m hotpotos.console --mode mock）仅依赖 Python >= 3.10 标准库。

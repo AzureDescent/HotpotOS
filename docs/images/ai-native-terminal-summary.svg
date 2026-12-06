@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 560" width="980" height="560" font-family="'JetBrains Mono','Cascadia Code','Consolas','Noto Sans CJK SC',monospace">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0f172a"/>
+      <stop offset="100%" stop-color="#1e293b"/>
+    </linearGradient>
+    <linearGradient id="bar" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#1e293b"/>
+      <stop offset="100%" stop-color="#334155"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Outer Terminal Window -->
+  <rect x="8" y="8" width="964" height="544" rx="14" fill="url(#bg)" stroke="#334155" stroke-width="1.5"/>
+  <path d="M 8 22 Q 8 8 22 8 L 958 8 Q 972 8 972 22 L 972 46 L 8 46 Z" fill="url(#bar)"/>
+
+  <!-- Window Dots & Title -->
+  <circle cx="30" cy="27" r="6.5" fill="#ef4444"/>
+  <circle cx="52" cy="27" r="6.5" fill="#f59e0b"/>
+  <circle cx="74" cy="27" r="6.5" fill="#22c55e"/>
+  <text x="490" y="32" text-anchor="middle" font-size="13" fill="#cbd5e1" font-weight="600">sunrise@rdk-s100:~/hotpotos — AI-Native 24H Sprint Log (51 Commits)</text>
+
+  <!-- Command Prompt 1 -->
+  <text x="28" y="80" font-size="13.5" fill="#38bdf8" font-weight="700">$</text>
+  <text x="44" y="80" font-size="13.5" fill="#f8fafc">git log --summary --oneline | wc -l &amp;&amp; cat AI_WORKFLOW.txt</text>
+
+  <text x="28" y="106" font-size="12.5" fill="#4ade80">51 commits total  (48现场/冲刺提交: 2026-12-05 ~ 2026-12-06 | AI ~80% + Human ~20%)</text>
+  <text x="28" y="128" font-size="12.5" fill="#94a3b8">Tools: Codex + ChatGPT / Antigravity + Gemini  |  Context: AGENTS.md + docs/handover.md</text>
+
+  <!-- Divider -->
+  <line x1="28" y1="146" x2="952" y2="146" stroke="#334155" stroke-dasharray="4 4"/>
+
+  <!-- Section: Timeline -->
+  <text x="28" y="172" font-size="13" fill="#fbbf24" font-weight="700">[AI -&gt; HUMAN VERIFY -&gt; HARDWARE LOOP]</text>
+
+  <text x="28" y="200" font-size="12.5" fill="#e2e8f0">1. [b65c574 -&gt; bb4ae3f]  Pre-hack Empty Init + Workspace/Mock Sim Skeleton (3 commits)</text>
+  <text x="28" y="224" font-size="12.5" fill="#e2e8f0">2. [192b5b5 -&gt; dfbca9e]  TaskManager(SQLite) + GlobalPlanner v0.4 + ROS2 Adapters + Console</text>
+  <text x="28" y="248" font-size="12.5" fill="#38bdf8">3. [b519d8b]             Screen 3x2 AprilTag Hand-Eye BA -&gt; Cross-view err &lt; 1.0 mm (LOOCV 3.19mm)</text>
+  <text x="28" y="272" font-size="12.5" fill="#fb7185">4. [0c0be29 -&gt; 7b56dd4]  FIX: MoveIt vis + Right-multiply tag_offset_m in Tag local frame (+Z up)</text>
+  <text x="28" y="296" font-size="12.5" fill="#fb7185">5. [18925d8 -&gt; 09bdf0b]  FIX: Tag swap/occlusion + VLM dark brighten + 1-tap swap + deepseek-flash</text>
+  <text x="28" y="320" font-size="12.5" fill="#38bdf8">6. [bb82b32 -&gt; 001b4a7]  Hardware: RDK X5 -&gt; S100 | Bus04 USB3 | CAN Watchdog | Unified start_all.sh</text>
+  <text x="28" y="344" font-size="12.5" fill="#fb7185">7. [28111ae -&gt; 3705b2c]  FIX: HTTP makeId() + Disable SW WebGL on ARM -&gt; Dirty-flag 3D Canvas</text>
+
+  <!-- Divider -->
+  <line x1="28" y1="364" x2="952" y2="364" stroke="#334155" stroke-dasharray="4 4"/>
+
+  <!-- Command Prompt 2 -->
+  <text x="28" y="392" font-size="13.5" fill="#38bdf8" font-weight="700">$</text>
+  <text x="44" y="392" font-size="13.5" fill="#f8fafc">./start_all.sh &amp;&amp; python3 -m unittest discover -s tests</text>
+
+  <rect x="28" y="408" width="924" height="122" rx="8" fill="#0b1220" stroke="#1e293b"/>
+  <text x="44" y="432" font-size="12.5" fill="#4ade80">[OK] RDK S100 V1P1 (PREEMPT_RT) : ROS 2 Humble + Gemini 305 (Bus 04) + PiPER-X (1 Mbps CAN)</text>
+  <text x="44" y="456" font-size="12.5" fill="#cbd5e1">[OK] Endpoints   : Console (:8000) | Arm &amp; Vision Backend (:8770)</text>
+  <text x="44" y="480" font-size="12.5" fill="#cbd5e1">[OK] Real Cycle  : Pick &amp; Place ~20s | Retrieve &amp; Drip ~10s | 50-60 runs (&gt;90% late-stage)</text>
+  <text x="44" y="504" font-size="12.5" fill="#38bdf8">[OK] Unit Tests  : 37 tests (Linux S100 full suite; 35/37 on Windows due to fcntl lock)</text>
+</svg>
