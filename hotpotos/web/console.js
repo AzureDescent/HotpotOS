@@ -1429,7 +1429,7 @@ async function pollTelemetry() {
       // Next telemetry cycle will retry cleanly.
     }
   }
-  window.setTimeout(pollTelemetry, document.hidden ? 600 : 160);
+  window.setTimeout(pollTelemetry, document.hidden ? 800 : 350);
 }
 
 window.setInterval(updateOvertimeLabels, 1000);

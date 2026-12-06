@@ -764,7 +764,14 @@
       }
     }
 
+    let lastDrawAt = 0;
     function loop(nowMs) {
+      const minInterval = drag ? 50 : 100;
+      if (nowMs - lastDrawAt < minInterval) {
+        window.requestAnimationFrame(loop);
+        return;
+      }
+      lastDrawAt = nowMs;
       for (let i = 0; i < 6; i++) {
         displayJoints[i] += (targetJoints[i] - displayJoints[i]) * 0.24;
       }
@@ -773,7 +780,7 @@
       const w = hudCanvas.clientWidth;
       const h = hudCanvas.clientHeight;
       if (w > 0 && h > 0) {
-        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const dpr = 1;
         const bw = Math.floor(w * dpr);
         const bh = Math.floor(h * dpr);
         if (hudCanvas.width !== bw || hudCanvas.height !== bh) {
