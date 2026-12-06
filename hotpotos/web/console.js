@@ -36,6 +36,18 @@ const soundToggleBtn = byId("sound-toggle");
 const clearFinishedBtn = byId("clear-finished");
 const forceRefreshBtn = byId("force-refresh");
 const monitorPanel = document.querySelector(".monitor");
+const twinGl = byId("twin-gl");
+const twinHud = byId("twin-hud");
+const twinSourceBadge = byId("twin-source-badge");
+const twinCamBadge = byId("twin-cam-badge");
+const twinTagChips = byId("twin-tag-chips");
+const twinTcpReadout = byId("twin-tcp-readout");
+const twinJointsEl = byId("twin-joints");
+const twinExpandBtn = byId("twin-expand");
+const twinViewBtns = document.querySelectorAll(".twin-view-btn[data-view]");
+const twinViewer = (twinGl && twinHud && typeof window.createArmDigitalTwin === "function")
+  ? window.createArmDigitalTwin({glCanvas: twinGl, hudCanvas: twinHud})
+  : null;
 
 const ingredients = new Map();
 const menuButtons = new Map();
@@ -242,6 +254,7 @@ function renderTask() {
   show(byId("task-message"), [state.message, state.error_code].filter(Boolean).join(" · "));
   byId("task-detail").hidden = !state.task_id;
   show(byId("task-id"), state.task_id ? `任务 ID ${state.task_id}` : "");
+  twinViewer?.setTaskState(state);
 }
 
 function planRow(item, index) {
@@ -611,6 +624,7 @@ async function loadMenu() {
   menuItems.setAttribute("aria-busy", "false");
   show(byId("menu-message"), "");
   show(byId("menu-count"), `${ingredients.size} 道食材`);
+  twinViewer?.setMenu(ingredients);
   menuLoaded = true;
   renderedPlan = "";
   for (let i = draft.length - 1; i >= 0; i -= 1) {
@@ -753,6 +767,7 @@ if (forceRefreshBtn) {
       Promise.allSettled([
         fetch("/", {cache: "reload"}),
         fetch("/style.css", {cache: "reload"}),
+        fetch("/arm_twin.js", {cache: "reload"}),
         fetch("/console.js", {cache: "reload"}),
         fetch("/chat.js", {cache: "reload"}),
       ]),
@@ -891,5 +906,132 @@ if (menuConfigPanel) {
   });
 }
 
+const jointBarRefs = [];
+if (twinJointsEl && twinViewer) {
+  for (let i = 0; i < 6; i += 1) {
+    const [minDeg, maxDeg] = twinViewer.limitsDeg[i];
+    const cell = element("div", "twin-joint-cell");
+    const head = element("div", "twin-joint-head");
+    const label = element("span", "", `J${i + 1}`);
+    const val = element("strong", "", "—");
+    head.append(label, val);
+    const bar = element("div", "twin-joint-bar");
+    const fill = element("div", "twin-joint-fill");
+    const zero = element("div", "twin-joint-zero");
+    const zeroPct = Math.max(0, Math.min(100, ((-minDeg) / (maxDeg - minDeg)) * 100));
+    zero.style.left = `${zeroPct.toFixed(1)}%`;
+    bar.append(fill, zero);
+    cell.append(head, bar);
+    twinJointsEl.append(cell);
+    jointBarRefs.push({cell, val, fill, minDeg, maxDeg});
+  }
+}
+
+function renderTelemetry(data) {
+  if (!twinViewer) return;
+  twinViewer.updateTelemetry(data);
+  const stats = twinViewer.getStats();
+  const hasMesh = stats.meshCount > 0 || (data?.meshes?.length ?? 0) > 0;
+  if (twinSourceBadge) {
+    const modeLabel = data?.source === "live"
+      ? (data?.arm?.ctrl_mode_name || "实机 CAN")
+      : (data?.source === "simulated" ? "模拟推演" : "未连接实机");
+    const kindLabel = hasMesh ? "URDF 3D" : "运动学预览";
+    twinSourceBadge.textContent = `${modeLabel} · ${kindLabel}`;
+    twinSourceBadge.dataset.live = String(data?.source === "live");
+  }
+  if (twinCamBadge) {
+    const camOk = Boolean(data?.camera?.image_ok && data?.camera?.detect_ready);
+    twinCamBadge.hidden = !camOk;
+    if (camOk) {
+      twinCamBadge.textContent = data?.camera?.handeye_loaded ? "视觉+手眼就绪" : "视觉在线";
+      twinCamBadge.dataset.live = "true";
+    }
+  }
+  if (twinTagChips) {
+    const tags = stats.rememberedTags || [];
+    if (!tags.length) {
+      twinTagChips.replaceChildren(element("span", "twin-tag-chip", "未发现 Tag"));
+    } else {
+      twinTagChips.replaceChildren(...tags.map(tag => {
+        const coords = Array.isArray(tag.base_mm)
+          ? `(${Math.round(tag.base_mm[0])},${Math.round(tag.base_mm[1])})`
+          : "";
+        const chip = element("span", "twin-tag-chip", `${tag.name} #${tag.id} ${coords}`);
+        chip.dataset.role = tag.role || "tag";
+        chip.dataset.live = String(Boolean(tag.live));
+        return chip;
+      }));
+    }
+  }
+  if (twinTcpReadout) {
+    const [tx, ty, tz] = stats.tcpMm;
+    const gripText = typeof data?.arm?.gripper_mm === "number"
+      ? `${data.arm.gripper_mm.toFixed(1)} mm`
+      : "—";
+    twinTcpReadout.textContent = `TCP ${tx}, ${ty}, ${tz} mm · 夹爪 ${gripText}`;
+  }
+  const joints = data?.arm?.joints_deg;
+  for (let i = 0; i < jointBarRefs.length; i += 1) {
+    const ref = jointBarRefs[i];
+    const deg = Array.isArray(joints) && typeof joints[i] === "number" ? joints[i] : null;
+    if (deg === null) {
+      ref.val.textContent = "—";
+      ref.fill.style.width = "0%";
+      ref.cell.dataset.warn = "false";
+      continue;
+    }
+    ref.val.textContent = `${deg.toFixed(1)}°`;
+    const pct = Math.max(0, Math.min(100, ((deg - ref.minDeg) / (ref.maxDeg - ref.minDeg)) * 100));
+    ref.fill.style.left = "0%";
+    ref.fill.style.width = `${pct.toFixed(1)}%`;
+    ref.cell.dataset.warn = String((deg - ref.minDeg) < 8 || (ref.maxDeg - deg) < 8);
+  }
+}
+
+if (twinViewer) {
+  twinViewBtns.forEach(btn => {
+    btn.addEventListener("click", () => {
+      twinViewer.setPreset(btn.dataset.view);
+      twinViewBtns.forEach(b => b.setAttribute("aria-pressed", String(b === btn)));
+    });
+  });
+}
+
+if (twinExpandBtn && monitorPanel) {
+  const toggleExpand = force => {
+    const expanding = typeof force === "boolean" ? force : !monitorPanel.classList.contains("is-expanded");
+    monitorPanel.classList.toggle("is-expanded", expanding);
+    twinExpandBtn.setAttribute("aria-pressed", String(expanding));
+    twinExpandBtn.textContent = expanding ? "✕ 收起" : "⛶ 放大";
+  };
+  twinExpandBtn.addEventListener("click", () => toggleExpand());
+  window.addEventListener("keydown", e => {
+    if (e.key === "Escape" && monitorPanel.classList.contains("is-expanded")) {
+      toggleExpand(false);
+    }
+  });
+}
+
+async function pollTelemetry() {
+  if (!twinViewer) {
+    window.setTimeout(pollTelemetry, 500);
+    return;
+  }
+  if (!document.hidden) {
+    try {
+      const resp = await fetch("/api/telemetry", {signal: AbortSignal.timeout(1200)});
+      if (resp.ok) {
+        const data = await resp.json();
+        renderTelemetry(data);
+      }
+    } catch {
+      // Next telemetry cycle will retry cleanly.
+    }
+  }
+  window.setTimeout(pollTelemetry, document.hidden ? 600 : 160);
+}
+
 window.setInterval(updateOvertimeLabels, 1000);
 poll();
+pollTelemetry();

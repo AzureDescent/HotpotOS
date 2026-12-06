@@ -22,12 +22,14 @@ from hotpotos.task_protocol import (
     parse_request,
     parse_task_id,
 )
+from hotpotos.telemetry import DEFAULT_BACKEND_URL, TelemetryBridge
 
 WEB = Path(__file__).with_name("web")
 ASSETS = {
     "/": ("index.html", "text/html"),
     "/style.css": ("style.css", "text/css"),
     "/console.js": ("console.js", "text/javascript"),
+    "/arm_twin.js": ("arm_twin.js", "text/javascript"),
     "/chat.js": ("chat.js", "text/javascript"),
     "/ddc2026.svg": ("ddc2026.svg", "image/svg+xml"),
     "/hotpot-hero.webp": ("hotpot-hero.webp", "image/webp"),
@@ -340,25 +342,47 @@ def run_plan_queue(tasks, client, stop):
 
 
 class ConsoleHandler(BaseHTTPRequestHandler):
-    def send_content(self, status, body, content_type):
+    def send_content(self, status, body, content_type, *, cache_control="no-store"):
         self.send_response(status)
-        self.send_header("Content-Type", f"{content_type}; charset=utf-8")
-        self.send_header("Cache-Control", "no-store")
+        if content_type.startswith(("text/", "application/")):
+            self.send_header("Content-Type", f"{content_type}; charset=utf-8")
+        else:
+            self.send_header("Content-Type", content_type)
+        self.send_header("Cache-Control", cache_control)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
-        self.wfile.write(body)
+        try:
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
+    def _telemetry(self):
+        bridge = getattr(self.server, "telemetry", None)
+        if bridge is None:
+            bridge = TelemetryBridge(backend_url="")
+            self.server.telemetry = bridge
+        return bridge
 
     def send_json(self, status, value):
         self.send_content(status, json.dumps(value, ensure_ascii=False).encode(), "application/json")
 
     def do_GET(self):
         path = urlparse(self.path).path
+        telemetry = self._telemetry()
         if path == "/api/status":
             self.send_json(HTTPStatus.OK, {
                 **self.server.tasks.dashboard(),
                 "mode": self.server.mode,
                 "manager_ready": self.server.task_client.ready(),
             })
+        elif path == "/api/telemetry":
+            planner_path = getattr(self.server, "planner_config_path", None)
+            self.send_json(HTTPStatus.OK, telemetry.snapshot(
+                self.server.tasks.dashboard(),
+                self.server.menu,
+                _read_pot_tag_id(planner_path),
+                mode=getattr(self.server, "mode", "mock"),
+            ))
         elif path == "/api/ingredients":
             self.send_json(HTTPStatus.OK, list(self.server.menu.values()))
         elif path == "/api/menu/config":
@@ -375,6 +399,13 @@ class ConsoleHandler(BaseHTTPRequestHandler):
         elif path in ASSETS:
             name, content_type = ASSETS[path]
             self.send_content(HTTPStatus.OK, (WEB / name).read_bytes(), content_type)
+        elif path in telemetry.mesh_files:
+            self.send_content(
+                HTTPStatus.OK,
+                telemetry.mesh_files[path].read_bytes(),
+                "model/stl",
+                cache_control="public, max-age=86400",
+            )
         else:
             self.send_error(HTTPStatus.NOT_FOUND)
 
@@ -555,6 +586,7 @@ def main():
     parser.add_argument("--cook-seconds", type=int, help="default countdown for a single food entry")
     parser.add_argument("--menu", type=Path, help="JSON menu with tag IDs, names and cook seconds")
     parser.add_argument("--planner-config", type=Path, default=None, help="planner_real.yaml path to sync food_tag_ids")
+    parser.add_argument("--backend-url", default=None, help="hotpotos_backend telemetry URL (empty string disables)")
     parser.add_argument("--mock-fail", choices=("detect",))
     args = parser.parse_args()
     if args.mode == "ros" and args.food_tag_id is None and args.menu is None and not default_menu_json.is_file():
@@ -603,6 +635,8 @@ def main():
             Path.home() / "Workspace" / "HotPotter" / "config" / "pot_slots_state.json"
             if args.mode != "mock" else None
         )
+        backend_url = DEFAULT_BACKEND_URL if (args.backend_url is None and args.mode == "ros") else (args.backend_url or "")
+        server.telemetry = TelemetryBridge(backend_url=backend_url)
         server.chat = ChatAssistant()
         stop_queue = Event()
         queue_worker = Thread(target=run_plan_queue, args=(tasks, client, stop_queue), daemon=True)

@@ -6,6 +6,7 @@
   <meta name="color-scheme" content="light">
   <title>HotpotOS · 涮搭子</title>
   <link rel="stylesheet" href="/style.css">
+  <script defer src="/arm_twin.js"></script>
   <script defer src="/console.js"></script>
   <script defer src="/chat.js"></script>
 </head>
@@ -105,14 +106,41 @@
       </div>
 
       <div class="work-column right-column">
-        <section class="panel monitor" aria-labelledby="status-label">
+        <section class="panel monitor" id="monitor-panel" aria-labelledby="status-label">
           <div class="section-heading">
             <div class="monitor-title-group">
               <span class="monitor-pulse" id="monitor-pulse" aria-hidden="true"></span>
-              <h2 id="status-label">机械臂任务</h2>
+              <h2 id="status-label">PiPER-X 数字孪生</h2>
             </div>
-            <span id="status" class="task-status" aria-live="polite">等待连接</span>
+            <div class="monitor-head-actions">
+              <div class="twin-view-pills" role="group" aria-label="3D 视角切换">
+                <button type="button" class="twin-view-btn" data-view="iso" aria-pressed="true">透视</button>
+                <button type="button" class="twin-view-btn" data-view="top" aria-pressed="false">俯视</button>
+                <button type="button" class="twin-view-btn" data-view="side" aria-pressed="false">侧视</button>
+              </div>
+              <button type="button" id="twin-expand" class="twin-view-btn" aria-pressed="false" title="展开/收起全屏预览">⛶ 放大</button>
+              <span id="status" class="task-status" aria-live="polite">等待连接</span>
+            </div>
           </div>
+
+          <div class="twin-stage">
+            <canvas id="twin-gl" class="twin-layer"></canvas>
+            <canvas id="twin-hud" class="twin-layer twin-hud" aria-label="机械臂实时姿态与识别点 3D 视图"></canvas>
+            <div class="twin-hud-top">
+              <div class="twin-hud-badges">
+                <span id="twin-source-badge" class="twin-pill">连接中…</span>
+                <span id="twin-cam-badge" class="twin-pill" hidden></span>
+              </div>
+              <div id="twin-tag-chips" class="twin-tag-chips"></div>
+            </div>
+            <div class="twin-hud-bottom">
+              <span class="twin-gesture-hint">拖动旋转 · 滚轮/双指缩放 · 双击复位</span>
+              <span id="twin-tcp-readout" class="twin-tcp-readout">TCP — · 夹爪 —</span>
+            </div>
+          </div>
+
+          <div id="twin-joints" class="twin-joints" aria-label="六轴实时关节角"></div>
+
           <div class="monitor-detail">
             <span id="current-ingredient" hidden></span>
             <span id="stage" hidden></span>
