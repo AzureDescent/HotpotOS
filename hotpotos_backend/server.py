@@ -1081,6 +1081,11 @@ class HotpotOSBackend(Node):
             with self._lock:
                 cur = list(self._joints_deg)
                 ast = self._arm_status
+                cm = self._ctrl_mode
+            if cm != 0x01:
+                raise RuntimeError(
+                    f"机械臂已退出 CAN 控制模式（当前：{CTRL_MODE_NAMES.get(cm, hex(cm))}），任务已立即安全中止"
+                )
             if ast != 0x00:
                 if ast in (0x02, 0x03, 0x04):
                     self._soft_clear_ik_error()
@@ -1101,9 +1106,8 @@ class HotpotOSBackend(Node):
                         return
                 else:
                     settled_loose_ticks = 0
-            # 周期补发防丢包
+            # 仅补发 JointCtrl，不再重复发 MotionCtrl_2（防止把已切入示教的机械臂强行拉回 CAN 抢控制权）
             with self._can_lock:
-                self.piper.MotionCtrl_2(0x01, 0x01, spd, 0x00)
                 self.piper.JointCtrl(*cmd)
             time.sleep(0.04)
         raise TimeoutError(f"关节直达超时（>{timeout_s:.0f}s）")
@@ -1169,6 +1173,11 @@ class HotpotOSBackend(Node):
                 with self._lock:
                     cur_T = self._flange_T
                     ast = self._arm_status
+                    cm = self._ctrl_mode
+                if cm != 0x01:
+                    raise RuntimeError(
+                        f"机械臂已退出 CAN 控制模式（当前：{CTRL_MODE_NAMES.get(cm, hex(cm))}），任务已立即安全中止"
+                    )
                 if ast != 0x00:
                     last_ast = ast
                     if ast in (0x02, 0x03, 0x04):
@@ -1185,8 +1194,8 @@ class HotpotOSBackend(Node):
                         if settle_s > 0.0:
                             time.sleep(settle_s)
                         return
+                # 仅补发 EndPoseCtrl，不重复发 MotionCtrl_2（防切入示教后强行抢回控制权）
                 with self._can_lock:
-                    self.piper.MotionCtrl_2(0x01, 0x00, spd, 0x00)
                     self.piper.EndPoseCtrl(X, Y, Z, RX, RY, RZ)
                 time.sleep(0.04)
 

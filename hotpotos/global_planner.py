@@ -245,6 +245,7 @@ class GlobalPlanner:
 
             views = cfg.retrieve_view_joints_rad if cfg.retrieve_view_joints_rad else (cfg.pot_view_joints_rad,)
             food = None
+            hit_view_joints: Joints | None = None
             last_err: Exception | None = None
             for idx, view_joints in enumerate(views):
                 enter("DETECT", f"retrieve_view_{idx + 1}")
@@ -258,6 +259,7 @@ class GlobalPlanner:
                         move,
                         detect_timeout_sec=cfg.detect_timeout_sec if is_last else min(cfg.detect_timeout_sec, 1.5),
                     )
+                    hit_view_joints = view_joints
                     break
                 except (PlannerError, TimeoutError) as exc:
                     if isinstance(exc, PlannerError) and exc.code not in {"TAG_NOT_FOUND", "STALE_DETECTION"}:
@@ -271,7 +273,13 @@ class GlobalPlanner:
             if food is None:
                 raise PlannerError("TAG_NOT_FOUND", f"未检测到食材标签 {food_tag_id}") from last_err
 
-            # 取出观测位本就在锅上方，识别命中后不再多余回 home，直接张爪并从锅上方 +90mm 下探夹取
+            # 若命中的观测位处于大扭角姿态（如 J1 超过 ±100°，典型如 retrieve_view_2 的 -149°），
+            # 必须先在关节空间回 home 解开大扭角，避免直接 EndPoseCtrl 触发逆解翻腕乱动；
+            # 若是正面小角度观测位（如 retrieve_view_1），则跳过回 home 直接下探夹取。
+            if hit_view_joints is not None and abs(hit_view_joints[0]) > math.radians(100.0):
+                enter("DETECT", "return_from_detection")
+                self.control.go_home(**move)
+
             enter("OPEN_GRIPPER")
             self.control.gripper(closed=False, timeout_sec=cfg.motion_timeout_sec)
 

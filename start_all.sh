@@ -26,6 +26,9 @@ CONSOLE_PORT="${CONSOLE_PORT:-8000}"
 CAMERA_EXPOSURE="${CAMERA_EXPOSURE:-60}"
 CAMERA_GAIN="${CAMERA_GAIN:-24}"
 
+# 隔离本机 ROS 2 DDS 通信，防止局域网其他机器节点干扰 /control/* Action
+export ROS_LOCALHOST_ONLY="${ROS_LOCALHOST_ONLY:-1}"
+
 # 1. 加载 ROS 2 环境
 if [ -f "/opt/ros/humble/setup.bash" ]; then
   # shellcheck disable=SC1091
