@@ -351,7 +351,10 @@
     const glCanvas = options.glCanvas;
     const hudCanvas = options.hudCanvas;
     const ctx = hudCanvas.getContext("2d");
-    const glRenderer = createWebGLStlRenderer(glCanvas);
+    const isLocalHost = ["127.0.0.1", "localhost"].includes(window.location.hostname);
+    const glParam = new URLSearchParams(window.location.search).get("gl");
+    const disableWebGL = glParam === "0" || (isLocalHost && glParam !== "1");
+    const glRenderer = disableWebGL ? null : createWebGLStlRenderer(glCanvas);
 
     let yaw = -0.82;
     let pitch = 0.56;
@@ -766,7 +769,7 @@
 
     let lastDrawAt = 0;
     function loop(nowMs) {
-      const minInterval = drag ? 50 : 100;
+      const minInterval = glRenderer ? (drag ? 50 : 100) : (drag ? 25 : 45);
       if (nowMs - lastDrawAt < minInterval) {
         window.requestAnimationFrame(loop);
         return;
