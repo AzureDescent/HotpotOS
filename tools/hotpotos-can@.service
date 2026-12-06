@@ -1,0 +1,9 @@
+[Unit]
+Description=Bring up PiPER USB2CAN interface %I at 1 Mbps
+BindsTo=sys-subsystem-net-devices-%i.device
+After=sys-subsystem-net-devices-%i.device
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/can_up.sh %I
+RemainAfterExit=yes

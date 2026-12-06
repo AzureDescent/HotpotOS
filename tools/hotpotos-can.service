@@ -1,14 +1,13 @@
 [Unit]
-Description=Bring up PiPER USB-CAN (gs_usb) at 1 Mbps
-After=network.target
-# 允许脚本在 USB 设备稍后才枚举时多等一会
-StartLimitIntervalSec=60
-StartLimitBurst=10
+Description=PiPER USB2CAN Boot & USB Hotplug Auto-Up Watchdog
+After=systemd-udevd.service network.target
+Wants=systemd-udevd.service
 
 [Service]
-Type=oneshot
-ExecStart=/usr/local/bin/can_up.sh
-RemainAfterExit=yes
+Type=simple
+ExecStart=/usr/local/bin/can_watch.sh
+Restart=always
+RestartSec=2
 
 [Install]
 WantedBy=multi-user.target
