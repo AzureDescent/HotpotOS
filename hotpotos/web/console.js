@@ -53,7 +53,58 @@ const twinViewer = (twinGl && twinHud && typeof window.createArmDigitalTwin === 
 
 const ingredients = new Map();
 const menuButtons = new Map();
+const dishCards = new Map();
+const dishCookSeconds = new Map();
 const dishIcons = new Map([["鱼丸", "🍢"], ["土豆块", "🥔"], ["玉米段", "🌽"]]);
+const EMOJI_RULES = [
+  [/橙|橘|柑|柚/, "🍊"],
+  [/苹果/, "🍎"],
+  [/香蕉/, "🍌"],
+  [/葡萄|提子/, "🍇"],
+  [/西瓜/, "🍉"],
+  [/草莓/, "🍓"],
+  [/柠檬/, "🍋"],
+  [/桃/, "🍑"],
+  [/梨/, "🍐"],
+  [/牛|肥牛|雪花|牛腩|牛百叶/, "🥩"],
+  [/羊/, "🍖"],
+  [/猪|五花|培根|午餐肉|火腿|香肠|脆皮肠/, "🥓"],
+  [/鸡|鸭|鹅|翅|掌|ikun/i, "🍗"],
+  [/肚|毛肚|黄喉|肠|腰|脑|血/, "🥘"],
+  [/虾|滑/, "🦐"],
+  [/蟹/, "🦀"],
+  [/鱼|巴沙|鳕/, "🐟"],
+  [/贝|蛤|鲍|蚝|扇/, "🦪"],
+  [/鱿|章|墨/, "🦑"],
+  [/丸|饺|包/, "🍡"],
+  [/西兰花|花菜/, "🥦"],
+  [/土豆|马铃薯|薯/, "🥔"],
+  [/玉米/, "🌽"],
+  [/萝卜|胡萝卜/, "🥕"],
+  [/番茄|西红柿/, "🍅"],
+  [/藕/, "🪷"],
+  [/菇|菌|木耳|银耳/, "🍄"],
+  [/笋|竹/, "🎍"],
+  [/辣|椒/, "🌶️"],
+  [/葱|蒜|洋葱/, "🧅"],
+  [/瓜|黄瓜|冬瓜|南瓜|丝瓜/, "🥒"],
+  [/菜|生菜|白菜|菠菜|油麦|空心|茼蒿|娃娃/, "🥬"],
+  [/豆|腐|千张|腐竹/, "🧈"],
+  [/面|粉|乌冬|宽粉|粉丝/, "🍜"],
+  [/蛋/, "🥚"],
+  [/年糕|米|饭/, "🍚"],
+  [/奶|茶|饮|可乐|水|汁|瓶|盒/, "🧃"],
+  [/包|袋|零食|薯片|饼干/, "🍿"],
+  [/块|方|道具|模型/, "📦"],
+];
+function dishEmoji(name) {
+  const n = String(name || "").trim();
+  if (dishIcons.has(n)) return dishIcons.get(n);
+  for (const [re, icon] of EMOJI_RULES) {
+    if (re.test(n)) return icon;
+  }
+  return "🍲";
+}
 const draft = [];
 const stageLabels = {
   DETECT: "检测", MOVE_TO_FOOD: "移向食材", GRAB: "夹取",
@@ -170,7 +221,7 @@ function playReadyChime() {
 function updateSoundButton() {
   if (!soundToggleBtn) return;
   soundToggleBtn.setAttribute("aria-pressed", String(soundEnabled));
-  soundToggleBtn.textContent = soundEnabled ? "提示音：开" : "提示音：关";
+  soundToggleBtn.textContent = soundEnabled ? "🔔 提示音：开" : "🔕 提示音：关";
 }
 
 function setStickyNotice(message, ms = 2600) {
@@ -196,32 +247,102 @@ function validDraft() {
 function updateControls() {
   const armBusy = activeStatuses.has(state.status)
     || Boolean(state.plan?.items.some(item => armBusyStatuses.has(item.status)));
-  const editable = !armBusy && !sending && !pendingPlan;
   const canSend = connected && state.manager_ready && !sending;
-  const inPotTags = new Set(
-    (state.plan?.items ?? [])
-      .filter(item => inPotStatuses.has(item.status))
-      .map(item => item.food_tag_id),
-  );
-  for (const [tag, button] of menuButtons) {
-    const inPot = inPotTags.has(tag);
-    const selected = draft.some(item => item.food_tag_id === tag);
-    button.disabled = !editable || inPot;
-    button.setAttribute("aria-pressed", String(selected));
-    button.dataset.inPot = String(inPot);
-    button.querySelector(".dish-add").textContent = inPot ? "锅" : (selected ? "✓" : "+");
+  const planItems = state.plan?.items ?? [];
+  const activeRetTag = currentRetrievingTag(state.plan, armBusy);
+
+  for (const [tag, ref] of dishCards) {
+    const item = [...planItems].reverse().find(it => it.food_tag_id === tag) || null;
+    const st = item ? item.status : "idle";
+    const isRetrieving = activeRetTag === tag && (st === "timing" || st === "ready" || st === "idle" || st === "retrieved");
+    const visualState = isRetrieving ? "retrieving" : st;
+    ref.card.dataset.state = visualState;
+
+    const isInActiveCycle = Boolean(item && inPotStatuses.has(st));
+    const isTiming = st === "timing" && !isRetrieving;
+    const isReady = st === "ready" && !isRetrieving;
+    const isBusyDish = ["queued", "submitted", "unconfirmed", "accepted", "running"].includes(st);
+
+    // Status pill text & tone
+    let pillText = "待下锅";
+    let pillTone = "idle";
+    if (isRetrieving) {
+      pillText = `正在拿取 · ${stageLabels[state.stage] || "执行中"}`;
+      pillTone = "ready";
+    } else if (isReady) {
+      pillText = "到点 · 自动取出中";
+      pillTone = "ready";
+    } else if (isTiming) {
+      pillText = "锅内涮煮中";
+      pillTone = "timing";
+    } else if (st === "queued") {
+      pillText = state.plan?.paused ? "排队暂停" : "排队等待下锅";
+      pillTone = "busy";
+    } else if (isBusyDish) {
+      pillText = `正在下锅 · ${stageLabels[item.stage] || statusLabels[st]}`;
+      pillTone = "busy";
+    } else if (st === "retrieved") {
+      pillText = "已出锅";
+      pillTone = "done";
+    } else if (st === "failed" || st === "rejected") {
+      pillText = item.message ? `失败：${item.message}` : "上次失败";
+      pillTone = "err";
+    }
+    ref.statusPill.textContent = pillText;
+    ref.statusPill.dataset.tone = pillTone;
+
+    // Timer area: stepper when idle/done/failed vs live countdown when timing/ready/retrieving
+    const showCountdown = isTiming || isReady || isRetrieving;
+    ref.stepperWrap.hidden = showCountdown;
+    ref.countdownWrap.hidden = !showCountdown;
+    if (!showCountdown) {
+      const secs = dishCookSeconds.get(tag) ?? ingredients.get(tag)?.cook_seconds ?? 20;
+      ref.secReadout.textContent = `${secs} 秒`;
+      ref.minusBtn.disabled = isInActiveCycle || secs <= 5;
+      ref.plusBtn.disabled = isInActiveCycle || secs >= 3600;
+    } else if (isRetrieving) {
+      ref.countdownNum.textContent = "🥢 正在自动/手动夹出…";
+      ref.countdownSub.textContent = stageLabels[state.stage] || "机械臂捞取中";
+      ref.progressFill.style.width = "100%";
+    } else if (isReady) {
+      ref.countdownNum.textContent = "⏰ 时间到！准备自动取出";
+      ref.countdownSub.textContent = "机械臂空闲后将立即夹出";
+      ref.progressFill.style.width = "100%";
+    } else {
+      const rem = item.remaining_seconds ?? item.cook_seconds;
+      const total = Math.max(1, item.cook_seconds || 1);
+      const pct = Math.max(0, Math.min(100, ((total - rem) / total) * 100));
+      ref.countdownNum.textContent = `剩 ${formatTime(rem)}`;
+      ref.countdownSub.textContent = `总计 ${formatTime(total)} · 到点自动取出`;
+      ref.progressFill.style.width = `${pct.toFixed(1)}%`;
+    }
+
+    // Force-delete button shown whenever dish has an active/in-pot record
+    ref.forceDelBtn.hidden = !isInActiveCycle;
+    ref.forceDelBtn.dataset.taskId = item ? item.task_id : "";
+
+    // Big primary buttons: 下锅 & 拿取
+    ref.cookBtn.disabled = !canSend || isInActiveCycle || isRetrieving;
+    if (isBusyDish) {
+      ref.cookBtn.textContent = st === "queued" ? "⏳ 排队下锅中" : "🍲 正在下锅…";
+    } else if (isTiming) {
+      ref.cookBtn.textContent = `🔥 涮煮中 ${formatTime(item.remaining_seconds ?? 0)}`;
+    } else if (isReady || isRetrieving) {
+      ref.cookBtn.textContent = "⏰ 已到点";
+    } else {
+      ref.cookBtn.textContent = "🍲 下锅";
+    }
+
+    ref.retrieveBtn.disabled = !canSend || armBusy || isRetrieving;
+    ref.retrieveBtn.textContent = isRetrieving ? "🥢 拿取中…" : "🥢 拿取";
   }
-  for (const field of planDraft.querySelectorAll("button, input")) {
-    field.disabled = !editable || field.dataset.unavailable === "true";
+
+  if (resetPlanBtn) {
+    resetPlanBtn.hidden = !planItems.length;
   }
-  const canRetry = Boolean(pendingPlan) || state.status === "unconfirmed";
-  retry.hidden = !canRetry;
-  retry.textContent = pendingPlan ? "重试提交计划" : "重试当前任务";
-  retry.disabled = !canSend;
-  start.hidden = Boolean(canRetry || armBusy);
-  start.disabled = !canSend || !editable || !validDraft();
-  cancelPending.hidden = !state.plan?.items.some(item => item.status === "queued");
-  cancelPending.disabled = !connected || sending;
+  if (typeof updateAiScanButtons === "function") {
+    updateAiScanButtons();
+  }
   show(byId("connection"), connected
     ? (state.manager_ready ? "" : "等待 Task Manager")
     : "等待 Web 后端");
@@ -290,13 +411,7 @@ function currentRetrievingTag(plan, armBusy) {
 }
 
 function updateOvertimeLabels() {
-  const now = Date.now();
-  for (const el of planLive.querySelectorAll(".plan-overtime[data-tid]")) {
-    const startMs = readySince.get(el.dataset.tid);
-    if (!startMs) continue;
-    const extraSec = Math.max(0, Math.floor((now - startMs) / 1000));
-    el.textContent = extraSec > 0 ? `已超 +${formatTime(extraSec)}` : "刚刚到点";
-  }
+  // Handled directly inside updateControls() on the unified dish cards.
 }
 
 function renderPlan() {
@@ -305,7 +420,7 @@ function renderPlan() {
     || Boolean(plan?.items.some(item => armBusyStatuses.has(item.status)));
   const activeRetTag = currentRetrievingTag(plan, armBusy);
 
-  // Track ready timestamps for chime + overtime stopwatch
+  // Track ready timestamps for sound chime
   const liveReadyIds = new Set();
   for (const item of plan?.items ?? []) {
     if (item.status === "ready") {
@@ -323,173 +438,18 @@ function renderPlan() {
     if (!liveReadyIds.has(tid)) readySince.delete(tid);
   }
 
-  const finishedCount = (plan?.items ?? []).filter(
-    it => ["retrieved", "failed", "rejected", "skipped"].includes(it.status),
-  ).length;
-  if (clearFinishedBtn) clearFinishedBtn.hidden = finishedCount === 0 || armBusy;
-  if (resetPlanBtn) resetPlanBtn.hidden = !(plan?.items?.length || draft.length || pendingPlan);
-
-  const key = JSON.stringify({plan, armBusy, activeRetTag, stage: state.stage});
-  if (key !== renderedPlan) {
-    renderedPlan = key;
-    planLive.replaceChildren();
-    for (const [index, item] of (plan?.items ?? []).entries()) {
-      const {row, body, side} = planRow(item, index);
-      const isRetrieving = activeRetTag === item.food_tag_id && ["timing", "ready"].includes(item.status);
-      row.dataset.state = isRetrieving ? "retrieving" : item.status;
-      const label = isRetrieving
-        ? "取出中"
-        : (item.status === "queued" && plan.paused ? "已暂停" : statusLabels[item.status]);
-      const detail = isRetrieving
-        ? (stageLabels[state.stage] || "正在向锅内捞取")
-        : (item.message || (activeStatuses.has(item.status) ? stageLabels[item.stage] : ""));
-      if (detail && detail !== label) body.append(element("span", "hint", detail));
-      const inactive = ["failed", "rejected", "skipped", "retrieved"].includes(item.status);
-      const time = inactive ? "—" : formatTime(item.remaining_seconds ?? item.cook_seconds);
-      side.append(element("strong", "plan-time", time), element("span", "hint", label));
-      if (item.status === "ready" && !isRetrieving) {
-        const ot = element("span", "plan-overtime", "刚刚到点");
-        ot.dataset.tid = item.task_id;
-        side.append(ot);
-      }
-      const rowBtns = element("div", "plan-item-btns");
-      if (item.status === "timing" || item.status === "ready") {
-        const retBtn = element("button", "secondary plan-retrieve-btn", isRetrieving ? "取出中…" : "取出");
-        retBtn.type = "button";
-        retBtn.disabled = armBusy || sending || isRetrieving;
-        retBtn.addEventListener("click", async () => {
-          unlockAudio();
-          retrievingTag = item.food_tag_id;
-          retrievingUntil = Date.now() + 3000;
-          retBtn.disabled = true;
-          retBtn.textContent = "取出中…";
-          setStickyNotice(`已下发取出「${foodName(item.food_tag_id)}」任务…`);
-          try {
-            const resp = await fetch("/api/retrieve", {
-              method: "POST",
-              headers: {"Content-Type": "application/json"},
-              body: JSON.stringify({task_id: makeId(), food_tag_id: item.food_tag_id}),
-              signal: AbortSignal.timeout(5000),
-            });
-            const data = await resp.json().catch(() => ({}));
-            if (!resp.ok) {
-              retrievingTag = null;
-              setStickyNotice(data.message || `取出「${foodName(item.food_tag_id)}」未受理`);
-            }
-          } catch {
-            retrievingTag = null;
-            setStickyNotice(`下发取出「${foodName(item.food_tag_id)}」失败`);
-          }
-        });
-        rowBtns.append(retBtn);
-      }
-      const delBtn = element("button", "secondary plan-force-del", "强制删除");
-      delBtn.type = "button";
-      delBtn.title = "移除此条记录并释放对应锅位占用";
-      delBtn.addEventListener("click", async () => {
-        const needConfirm = inPotStatuses.has(item.status);
-        if (needConfirm && !window.confirm(`确认强制删除「${foodName(item.food_tag_id)}」(Tag ${item.food_tag_id})？若在锅内将同步释放锅位占用。`)) {
-          return;
-        }
-        delBtn.disabled = true;
-        try {
-          const resp = await fetch("/api/plan/item/delete", {
-            method: "POST",
-            headers: {"Content-Type": "application/json"},
-            body: JSON.stringify({task_id: item.task_id, force: true}),
-            signal: AbortSignal.timeout(5000),
-          });
-          const data = await resp.json().catch(() => null);
-          if (resp.ok) {
-            setStickyNotice(`已移除「${foodName(item.food_tag_id)}」记录。`);
-            applyView({...state, plan: data});
-          } else {
-            setStickyNotice(data?.message || "删除记录失败");
-          }
-        } catch {
-          setStickyNotice("网络异常，删除记录失败");
-        } finally {
-          delBtn.disabled = false;
-        }
-      });
-      rowBtns.append(delBtn);
-      side.append(rowBtns);
-      if (item.status === "timing") {
-        const meter = element("progress", "plan-meter");
-        meter.max = item.cook_seconds;
-        meter.value = item.cook_seconds - item.remaining_seconds;
-        meter.setAttribute("aria-label", `${foodName(item.food_tag_id)}计时进度`);
-        row.append(meter);
-      }
-      planLive.append(row);
-    }
-  }
-  updateOvertimeLabels();
-  planLive.hidden = !plan;
-  byId("plan-empty").hidden = Boolean(plan || draft.length);
-  const totalCount = (plan?.items.length ?? 0) + draft.length;
-  byId("plan-count").textContent = `${totalCount} 道`;
   const due = plan?.items.filter(item => item.status === "ready" && activeRetTag !== item.food_tag_id).map(item => foodName(item.food_tag_id)) ?? [];
   if (Date.now() < noticeStickyUntil && noticeStickyText) {
     show(byId("plan-notice"), noticeStickyText);
   } else {
     show(byId("plan-notice"), [
-      plan?.paused ? "本轮任务失败，待下锅食材已暂停。" : "",
-      due.length ? `${due.join("、")}计时到点，请检查后取用。` : "",
+      plan?.paused ? "有下锅任务失败，待下锅队列已暂停。" : "",
+      due.length ? `${due.join("、")}已到点，正在排队自动取出…` : "",
     ].filter(Boolean).join(" "));
   }
 }
 
-function moveDraft(index, offset) {
-  const target = index + offset;
-  if (target < 0 || target >= draft.length) return;
-  [draft[index], draft[target]] = [draft[target], draft[index]];
-  renderDraft();
-  const row = planDraft.children[target];
-  (row.querySelector(`[data-move="${offset}"]:not(:disabled)`) ??
-    row.querySelector("input")).focus();
-}
-
 function renderDraft() {
-  planDraft.replaceChildren();
-  for (const [index, item] of draft.entries()) {
-    const {row, body, side} = planRow(item, index);
-    const duration = element("label", "duration");
-    const input = element("input");
-    input.type = "number";
-    input.min = "1";
-    input.max = "3600";
-    input.value = Number.isInteger(item.cook_seconds) ? item.cook_seconds : "";
-    input.setAttribute("aria-label", `${foodName(item.food_tag_id)}计时秒数`);
-    input.addEventListener("input", () => {
-      item.cook_seconds = input.valueAsNumber;
-      updateControls();
-    });
-    duration.append(input, element("span", "", "秒"));
-    body.append(duration);
-    const actions = element("div", "row-actions");
-    for (const [offset, symbol, label] of [[-1, "↑", "上移"], [1, "↓", "下移"]]) {
-      const button = element("button", "", symbol);
-      button.type = "button";
-      button.dataset.move = offset;
-      button.dataset.unavailable = String(index + offset < 0 || index + offset >= draft.length);
-      button.setAttribute("aria-label", `${label}${foodName(item.food_tag_id)}`);
-      button.addEventListener("click", () => moveDraft(index, offset));
-      actions.append(button);
-    }
-    const remove = element("button", "", "×");
-    remove.type = "button";
-    remove.setAttribute("aria-label", `移除${foodName(item.food_tag_id)}`);
-    remove.addEventListener("click", () => {
-      draft.splice(index, 1);
-      renderDraft();
-      menuButtons.get(item.food_tag_id)?.focus();
-    });
-    actions.append(remove);
-    side.append(actions);
-    planDraft.append(row);
-  }
-  planDraft.hidden = !draft.length;
   renderPlan();
   updateControls();
   emitState();
@@ -599,49 +559,183 @@ async function loadMenu() {
 
   ingredients.clear();
   menuButtons.clear();
+  dishCards.clear();
   menuItems.replaceChildren();
 
   for (const item of list) {
     ingredients.set(item.food_tag_id, item);
-    const card = element("button", "dish-card");
-    card.type = "button";
-    card.setAttribute("aria-label", `${item.name} Tag ${item.food_tag_id}`);
-    const symbol = dishIcons.get(item.name) ?? (/鸡|鸭|鹅|ikun/i.test(item.name) ? "🍗" :
-      /虾|蟹|贝/.test(item.name) ? "🦐" :
-      /牛|肉|羊|猪/.test(item.name) ? "🥩" :
-      /丸|滑/.test(item.name) ? "🍢" :
-      /菇|菌/.test(item.name) ? "🍄" :
-      /菜|笋|藕/.test(item.name) ? "🥬" :
-      /豆|腐/.test(item.name) ? "🧈" : "🍲");
-    const art = element("span", "dish-art", symbol);
-    const add = element("span", "dish-add", "+");
-    art.setAttribute("aria-hidden", "true");
-    add.setAttribute("aria-hidden", "true");
-    const copy = element("span", "dish-copy");
-    copy.append(
-      element("strong", "", item.name),
-      element("small", "", `Tag ${item.food_tag_id} · 默认 ${formatTime(item.cook_seconds)}`),
-    );
-    card.append(art, copy, add);
-    card.addEventListener("click", () => {
-      const index = draft.findIndex(entry => entry.food_tag_id === item.food_tag_id);
-      if (index >= 0) draft.splice(index, 1);
-      else draft.push({food_tag_id: item.food_tag_id, cook_seconds: item.cook_seconds});
-      show(error, "");
-      renderDraft();
+    if (!dishCookSeconds.has(item.food_tag_id)) {
+      dishCookSeconds.set(item.food_tag_id, item.cook_seconds);
+    } else {
+      dishCookSeconds.set(item.food_tag_id, item.cook_seconds);
+    }
+
+    const card = element("article", "dish-row-card");
+    card.dataset.tagId = String(item.food_tag_id);
+    card.dataset.state = "idle";
+
+    const top = element("div", "dish-row-top");
+    const emoji = element("div", "dish-emoji", dishEmoji(item.name));
+    emoji.setAttribute("aria-hidden", "true");
+
+    const meta = element("div", "dish-row-meta");
+    const titleLine = element("div", "dish-row-title-line");
+    const nameEl = element("strong", "dish-row-name", item.name);
+    const tagPill = element("span", "dish-tag-pill", `Tag #${item.food_tag_id}`);
+    titleLine.append(nameEl, tagPill);
+    const statusPill = element("span", "dish-status-pill", "待下锅");
+    meta.append(titleLine, statusPill);
+
+    const topRight = element("div", "dish-row-top-right");
+    const forceDelBtn = element("button", "secondary dish-force-del", "× 移除");
+    forceDelBtn.type = "button";
+    forceDelBtn.hidden = true;
+    forceDelBtn.title = "强制移除此条记录并释放锅位";
+    forceDelBtn.addEventListener("click", async () => {
+      const tid = forceDelBtn.dataset.taskId;
+      if (!tid) return;
+      if (!window.confirm(`确认强制移除「${item.name}」(Tag ${item.food_tag_id})？若在锅内将同步释放锅位。`)) {
+        return;
+      }
+      forceDelBtn.disabled = true;
+      try {
+        const resp = await fetch("/api/plan/item/delete", {
+          method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({task_id: tid, force: true}),
+          signal: AbortSignal.timeout(5000),
+        });
+        const data = await resp.json().catch(() => null);
+        if (resp.ok) {
+          setStickyNotice(`已移除「${item.name}」记录并释放锅位。`);
+          applyView({...state, plan: data});
+        } else {
+          setStickyNotice(data?.message || "移除失败");
+        }
+      } catch {
+        setStickyNotice("网络异常，移除失败");
+      } finally {
+        forceDelBtn.disabled = false;
+      }
     });
-    menuButtons.set(item.food_tag_id, card);
+    topRight.append(forceDelBtn);
+    top.append(emoji, meta, topRight);
+
+    // Timer / Countdown area
+    const timerArea = element("div", "dish-timer-area");
+    const stepperWrap = element("div", "dish-stepper");
+    const minusBtn = element("button", "dish-step-btn", "−5s");
+    minusBtn.type = "button";
+    minusBtn.setAttribute("aria-label", `减少${item.name}涮煮秒数`);
+    const secReadout = element("span", "dish-sec-readout", `${item.cook_seconds} 秒`);
+    const plusBtn = element("button", "dish-step-btn", "+5s");
+    plusBtn.type = "button";
+    plusBtn.setAttribute("aria-label", `增加${item.name}涮煮秒数`);
+    const timerHint = element("span", "dish-timer-hint", "倒计时结束后自动夹出");
+    minusBtn.addEventListener("click", () => {
+      const cur = dishCookSeconds.get(item.food_tag_id) ?? item.cook_seconds;
+      const next = Math.max(5, cur - 5);
+      dishCookSeconds.set(item.food_tag_id, next);
+      secReadout.textContent = `${next} 秒`;
+      updateControls();
+    });
+    plusBtn.addEventListener("click", () => {
+      const cur = dishCookSeconds.get(item.food_tag_id) ?? item.cook_seconds;
+      const next = Math.min(3600, cur + 5);
+      dishCookSeconds.set(item.food_tag_id, next);
+      secReadout.textContent = `${next} 秒`;
+      updateControls();
+    });
+    stepperWrap.append(minusBtn, secReadout, plusBtn, timerHint);
+
+    const countdownWrap = element("div", "dish-countdown-wrap");
+    countdownWrap.hidden = true;
+    const countdownHead = element("div", "dish-countdown-head");
+    const countdownNum = element("strong", "dish-countdown-num", "");
+    const countdownSub = element("span", "dish-timer-hint", "");
+    countdownHead.append(countdownNum, countdownSub);
+    const progressTrack = element("div", "dish-progress-track");
+    const progressFill = element("div", "dish-progress-fill");
+    progressFill.style.width = "0%";
+    progressTrack.append(progressFill);
+    countdownWrap.append(countdownHead, progressTrack);
+    timerArea.append(stepperWrap, countdownWrap);
+
+    // Two HUGE touchscreen action buttons: 下锅 & 拿取
+    const actions = element("div", "dish-row-actions");
+    const cookBtn = element("button", "dish-action-btn dish-btn-cook", "🍲 下锅");
+    cookBtn.type = "button";
+    cookBtn.addEventListener("click", async () => {
+      unlockAudio();
+      show(error, "");
+      const secs = dishCookSeconds.get(item.food_tag_id) ?? item.cook_seconds;
+      cookBtn.disabled = true;
+      setStickyNotice(`已加入下锅：「${item.name}」(${secs} 秒)…`);
+      try {
+        const resp = await fetch("/api/dish/cook", {
+          method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({food_tag_id: item.food_tag_id, cook_seconds: secs}),
+          signal: AbortSignal.timeout(5000),
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok) {
+          show(error, data.message || `「${item.name}」下锅未受理`);
+          return;
+        }
+        applyView({...state, plan: data});
+      } catch {
+        show(error, "网络异常，下锅请求未送达。");
+      } finally {
+        updateControls();
+      }
+    });
+
+    const retrieveBtn = element("button", "dish-action-btn dish-btn-retrieve", "🥢 拿取");
+    retrieveBtn.type = "button";
+    retrieveBtn.addEventListener("click", async () => {
+      unlockAudio();
+      show(error, "");
+      retrievingTag = item.food_tag_id;
+      retrievingUntil = Date.now() + 3000;
+      retrieveBtn.disabled = true;
+      retrieveBtn.textContent = "🥢 拿取中…";
+      setStickyNotice(`已下发拿取「${item.name}」任务…`);
+      try {
+        const resp = await fetch("/api/retrieve", {
+          method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({task_id: makeId(), food_tag_id: item.food_tag_id}),
+          signal: AbortSignal.timeout(5000),
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok) {
+          retrievingTag = null;
+          show(error, data.message || `拿取「${item.name}」未受理`);
+        }
+      } catch {
+        retrievingTag = null;
+        show(error, `下发拿取「${item.name}」失败`);
+      } finally {
+        updateControls();
+      }
+    });
+
+    actions.append(cookBtn, retrieveBtn);
+    card.append(top, timerArea, actions);
+    dishCards.set(item.food_tag_id, {
+      card, statusPill, stepperWrap, secReadout, minusBtn, plusBtn,
+      countdownWrap, countdownNum, countdownSub, progressFill,
+      cookBtn, retrieveBtn, forceDelBtn,
+    });
     menuItems.append(card);
   }
   menuItems.setAttribute("aria-busy", "false");
-  show(byId("menu-message"), "");
-  show(byId("menu-count"), `${ingredients.size} 道食材`);
+  show(byId("menu-message"), list.length ? "" : "暂无食材，请点击「✨ AI 识菜」或「⚙ 配置菜品」添加。");
+  show(byId("menu-count"), `${ingredients.size} 道`);
   twinViewer?.setMenu(ingredients);
   menuLoaded = true;
   renderedPlan = "";
-  for (let i = draft.length - 1; i >= 0; i -= 1) {
-    if (!ingredients.has(draft[i].food_tag_id)) draft.splice(i, 1);
-  }
   renderMenuConfigRows();
   renderDraft();
 }
@@ -713,24 +807,26 @@ async function send(path, payload) {
   }
 }
 
-order.addEventListener("submit", event => {
-  event.preventDefault();
-  if (start.disabled) return;
-  const summary = byId("confirm-items");
-  summary.replaceChildren(...draft.map(item =>
-    element("li", "", `${foodName(item.food_tag_id)} · ${formatTime(item.cook_seconds)}`)));
-  dialog.returnValue = "cancel";
-  dialog.showModal();
-});
-
-dialog.addEventListener("close", () => {
-  if (dialog.returnValue !== "confirm" || start.disabled) return;
-  unlockAudio();
-  send("/api/plan", {
-    plan_id: makeId(),
-    items: draft.map(item => ({...item, task_id: makeId()})),
+if (order && dialog) {
+  order.addEventListener("submit", event => {
+    event.preventDefault();
+    if (start?.disabled) return;
+    const summary = byId("confirm-items");
+    summary.replaceChildren(...draft.map(item =>
+      element("li", "", `${foodName(item.food_tag_id)} · ${formatTime(item.cook_seconds)}`)));
+    dialog.returnValue = "cancel";
+    dialog.showModal();
   });
-});
+
+  dialog.addEventListener("close", () => {
+    if (dialog.returnValue !== "confirm" || start?.disabled) return;
+    unlockAudio();
+    send("/api/plan", {
+      plan_id: makeId(),
+      items: draft.map(item => ({...item, task_id: makeId()})),
+    });
+  });
+}
 
 if (soundToggleBtn) {
   updateSoundButton();
@@ -845,19 +941,23 @@ if (collapseMenuConfigBtn && menuConfigPanel && toggleMenuConfig) {
   });
 }
 
-retry.addEventListener("click", () => {
-  if (retry.disabled) return;
-  if (pendingPlan) send("/api/plan", pendingPlan);
-  else if (state.status === "unconfirmed") {
-    send("/api/start", {task_id: state.task_id, food_tag_id: state.food_tag_id});
-  }
-});
+if (retry) {
+  retry.addEventListener("click", () => {
+    if (retry.disabled) return;
+    if (pendingPlan) send("/api/plan", pendingPlan);
+    else if (state.status === "unconfirmed") {
+      send("/api/start", {task_id: state.task_id, food_tag_id: state.food_tag_id});
+    }
+  });
+}
 
-cancelPending.addEventListener("click", () => {
-  if (state.plan && window.confirm("取消本轮尚未下锅的食材？")) {
-    send("/api/plan/cancel", {plan_id: state.plan.plan_id});
-  }
-});
+if (cancelPending) {
+  cancelPending.addEventListener("click", () => {
+    if (state.plan && window.confirm("取消本轮尚未下锅的食材？")) {
+      send("/api/plan/cancel", {plan_id: state.plan.plan_id});
+    }
+  });
+}
 
 if (toggleMenuConfig && menuConfigPanel) {
   toggleMenuConfig.addEventListener("click", () => {

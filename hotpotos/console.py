@@ -84,8 +84,9 @@ def _clear_all_pot_slots(pot_slots_path):
 
 
 class ConsoleTasks:
-    def __init__(self, clock=time.monotonic):
+    def __init__(self, clock=time.monotonic, *, auto_retrieve=False):
         self._clock = clock
+        self._auto_retrieve = bool(auto_retrieve)
         self._lock = Lock()
         self._current_id = None
         self._tasks = {}
@@ -94,6 +95,7 @@ class ConsoleTasks:
         self._last_submitted_plan = None
         self._cook_deadlines = {}
         self._retrieve_tags = {}
+        self._auto_retrieved_ids = set()
 
     def _snapshot(self, task):
         if task["status"] == "submitted" and self._clock() >= self._ack_deadline:
@@ -107,7 +109,7 @@ class ConsoleTasks:
     def dashboard(self):
         with self._lock:
             current = self._snapshot(self._tasks.get(self._current_id, {"status": "idle"}))
-            return {**current, "plan": self._plan_snapshot()}
+            return {**current, "plan": self._plan_snapshot(), "auto_retrieve": self._auto_retrieve}
 
     def _plan_snapshot(self):
         if self._plan is None:
@@ -193,6 +195,7 @@ class ConsoleTasks:
                 return HTTPStatus.CONFLICT, {"message": "该任务正在执行中，请使用强制删除"}
             self._plan["items"] = [item for item in self._plan["items"] if item["task_id"] != task_id]
             self._cook_deadlines.pop(task_id, None)
+            self._auto_retrieved_ids.discard(task_id)
             if snap["status"] not in TERMINAL_STATUSES:
                 self._tasks[task_id]["status"] = "skipped"
             if self._current_id == task_id:
@@ -233,6 +236,7 @@ class ConsoleTasks:
             self._plan = None
             self._cook_deadlines.clear()
             self._retrieve_tags.clear()
+            self._auto_retrieved_ids.clear()
             self._current_id = None
             self._ack_deadline = None
         _clear_all_pot_slots(pot_slots_path)
@@ -248,19 +252,71 @@ class ConsoleTasks:
                     task["status"] = "skipped"
             return HTTPStatus.OK, self._plan_snapshot()
 
-    def advance_plan(self, client):
+    def enqueue_dish(self, food_tag_id, cook_seconds, client):
         with self._lock:
-            if self._plan is None or self._busy():
+            if not client.ready():
+                return HTTPStatus.SERVICE_UNAVAILABLE, {"message": "等待 Task Manager 连接"}
+            previous = self._plan_snapshot()
+            active_tags = {
+                row["food_tag_id"]
+                for row in (previous["items"] if previous else [])
+                if row["status"] in (ACTIVE_PLAN_STATUSES | {"ready"})
+            }
+            if food_tag_id in active_tags:
+                return HTTPStatus.CONFLICT, {"message": f"Tag {food_tag_id} 已在队列或锅中，请先拿取或等待完成"}
+            task_id = str(uuid.uuid4())
+            entry = {"task_id": task_id, "food_tag_id": food_tag_id, "cook_seconds": cook_seconds}
+            if self._plan is None:
+                self._plan = {"plan_id": str(uuid.uuid4()), "items": [entry]}
+            else:
+                kept = [
+                    item
+                    for item in self._plan["items"]
+                    if item["food_tag_id"] != food_tag_id
+                    or self._snapshot(self._tasks[item["task_id"]])["status"] in (ACTIVE_PLAN_STATUSES | {"ready"})
+                ]
+                self._plan["items"] = kept + [entry]
+            self._tasks[task_id] = {
+                "task_id": task_id,
+                "food_tag_id": food_tag_id,
+                "status": "queued",
+            }
+            return HTTPStatus.ACCEPTED, self._plan_snapshot()
+
+    def advance_plan(self, client):
+        request = None
+        with self._lock:
+            if self._plan is None or self._busy() or not client.ready():
                 return
             plan = self._plan_snapshot()
-            # A failed placement holds the rest of the queue for the operator.
-            if plan["paused"]:
-                return
-            item = next((row for row in plan["items"] if row["status"] == "queued"), None)
-            if item is None or not client.ready():
-                return
-            request = {"task_id": item["task_id"], "food_tag_id": item["food_tag_id"]}
-            self._prepare_send(request)
+            if self._auto_retrieve:
+                ready_item = next(
+                    (
+                        row
+                        for row in plan["items"]
+                        if row["status"] == "ready" and row["task_id"] not in self._auto_retrieved_ids
+                    ),
+                    None,
+                )
+                if ready_item is not None:
+                    self._auto_retrieved_ids.add(ready_item["task_id"])
+                    ret_id = str(uuid.uuid4())
+                    request = {
+                        "task_id": ret_id,
+                        "food_tag_id": ready_item["food_tag_id"],
+                        "action": "retrieve",
+                    }
+                    self._retrieve_tags[ret_id] = ready_item["food_tag_id"]
+                    self._prepare_send(request)
+            if request is None:
+                # A failed placement holds the rest of the queue for the operator.
+                if plan["paused"]:
+                    return
+                item = next((row for row in plan["items"] if row["status"] == "queued"), None)
+                if item is None:
+                    return
+                request = {"task_id": item["task_id"], "food_tag_id": item["food_tag_id"]}
+                self._prepare_send(request)
         self._send(request, client)
 
     def start(self, request, client):
@@ -341,6 +397,7 @@ class ConsoleTasks:
                     for item in self._plan["items"]:
                         if item["food_tag_id"] == retrieved_tag and item["task_id"] in self._cook_deadlines:
                             self._cook_deadlines.pop(item["task_id"], None)
+                            self._auto_retrieved_ids.discard(item["task_id"])
                             self._tasks[item["task_id"]]["status"] = "retrieved"
                 else:
                     for item in self._plan["items"]:
@@ -467,6 +524,9 @@ class ConsoleHandler(BaseHTTPRequestHandler):
         if self.path == "/api/retrieve":
             self.handle_retrieve()
             return
+        if self.path == "/api/dish/cook":
+            self.handle_cook_dish()
+            return
         if self.path != "/api/start":
             self.send_error(HTTPStatus.NOT_FOUND)
             return
@@ -478,6 +538,27 @@ class ConsoleHandler(BaseHTTPRequestHandler):
             self.send_json(HTTPStatus.BAD_REQUEST, {"message": "任务 ID 或食材标签无效"})
             return
         status, result = self.server.tasks.start(request, self.server.task_client)
+        self.send_json(status, result)
+
+    def handle_cook_dish(self):
+        try:
+            body = self.read_json(512)
+            if not isinstance(body, dict) or "food_tag_id" not in body:
+                raise ValueError
+            food_tag_id = int(body["food_tag_id"])
+            if isinstance(body["food_tag_id"], bool) or food_tag_id not in self.server.menu:
+                raise ValueError
+            default_sec = self.server.menu[food_tag_id]["cook_seconds"]
+            raw_sec = body.get("cook_seconds", default_sec)
+            if isinstance(raw_sec, bool):
+                raise ValueError
+            cook_seconds = int(raw_sec)
+            if not 1 <= cook_seconds <= 3600:
+                raise ValueError
+        except (ValueError, TypeError, RecursionError):
+            self.send_json(HTTPStatus.BAD_REQUEST, {"message": "食材标签或计时秒数（1–3600）无效"})
+            return
+        status, result = self.server.tasks.enqueue_dish(food_tag_id, cook_seconds, self.server.task_client)
         self.send_json(status, result)
 
     def update_ingredients(self):
@@ -629,6 +710,27 @@ class ConsoleHandler(BaseHTTPRequestHandler):
         status, result = self.server.tasks.start(request, self.server.task_client)
         self.send_json(status, result)
 
+    def handle_cook_dish(self):
+        try:
+            body = self.read_json(512)
+            if not isinstance(body, dict) or "food_tag_id" not in body:
+                raise ValueError
+            food_tag_id = int(body["food_tag_id"])
+            if isinstance(body["food_tag_id"], bool) or food_tag_id not in self.server.menu:
+                raise ValueError
+            default_sec = self.server.menu[food_tag_id]["cook_seconds"]
+            raw_sec = body.get("cook_seconds", default_sec)
+            if isinstance(raw_sec, bool):
+                raise ValueError
+            cook_seconds = int(raw_sec)
+            if not 1 <= cook_seconds <= 3600:
+                raise ValueError
+        except (ValueError, TypeError, RecursionError):
+            self.send_json(HTTPStatus.BAD_REQUEST, {"message": "食材标签或计时秒数（1–3600）无效"})
+            return
+        status, result = self.server.tasks.enqueue_dish(food_tag_id, cook_seconds, self.server.task_client)
+        self.send_json(status, result)
+
     def handle_plan(self):
         try:
             payload = self.read_json(4096)
@@ -742,7 +844,7 @@ def main():
             menu = parse_menu([{**SINGLE_FOOD_DEMO, **selected}])
     except (OSError, ValueError, RecursionError) as error:
         parser.error(f"invalid menu: {error}")
-    tasks = ConsoleTasks()
+    tasks = ConsoleTasks(auto_retrieve=True)
 
     with ExitStack() as stack:
         if args.mode == "mock":

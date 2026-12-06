@@ -36,7 +36,7 @@
         <div class="hero-main-row">
           <div>
             <h1 id="page-title">涮搭子<span>.</span></h1>
-            <p>直接点击下方食材卡片加入计划，每道菜独立计时、到点提醒夹出。</p>
+            <p>一键点击下方食材「下锅」自动计时，倒计时结束自动夹出，也可随时点击「拿取」。</p>
           </div>
         </div>
       </div>
@@ -44,17 +44,21 @@
 
     <div class="workspace">
       <div class="work-column left-column">
-        <section id="menu" class="panel menu" aria-labelledby="menu-title">
-          <div class="section-heading">
-            <h2 id="menu-title">食材菜单</h2>
-            <div class="menu-head-actions">
-              <span id="menu-count" class="muted"></span>
-              <button type="button" id="ai-scan-menu" class="secondary ai-scan-btn" title="移动到菜品视角并用 AI 自动识别食材与推荐涮煮时间">✨ AI 识菜</button>
-              <button type="button" id="toggle-menu-config" class="secondary menu-config-toggle" aria-expanded="false">配置菜品 / Tag</button>
+        <section id="menu" class="panel menu menu-board" aria-labelledby="menu-title">
+          <div class="section-heading board-heading">
+            <div class="plan-title-group">
+              <h2 id="menu-title">食材与计时</h2>
+              <span id="menu-count" class="count">0 道</span>
+              <span id="auto-retrieve-badge" class="auto-badge">到点自动取出</span>
+            </div>
+            <div class="menu-head-actions board-head-actions">
+              <button type="button" id="ai-scan-menu" class="secondary touch-btn ai-scan-btn" title="移动到菜品视角并用 AI 自动识别食材与推荐涮煮时间">✨ AI 识菜</button>
+              <button type="button" id="toggle-menu-config" class="secondary touch-btn menu-config-toggle" aria-expanded="false">⚙ 配置菜品</button>
+              <button type="button" id="sound-toggle" class="secondary touch-btn" aria-pressed="true" title="到点提示音开关">🔔 提示音：开</button>
+              <button type="button" id="reset-plan" class="secondary touch-btn mini-danger-btn" title="清空全部队列并初始化锅位占用" hidden>🧹 初始化清空</button>
             </div>
           </div>
-          <div id="menu-items" class="dish-grid" aria-busy="true"></div>
-          <p id="menu-message" class="hint">正在载入食材…</p>
+
           <form id="menu-config-panel" class="menu-config-panel" hidden>
             <div class="menu-config-head">
               <strong>菜品与 Tag ID 一一对应配置</strong>
@@ -68,43 +72,19 @@
             </div>
             <div id="menu-config-rows" class="menu-config-rows"></div>
             <div class="menu-config-actions">
-              <button type="button" id="add-menu-row" class="secondary">+ 添加菜品</button>
-              <button type="button" id="default-menu-config" class="secondary">两菜默认</button>
-              <button type="button" id="reset-menu-config" class="secondary">恢复当前</button>
-              <button type="button" id="collapse-menu-config" class="secondary">收起</button>
-              <button type="submit" id="save-menu-config" class="primary">保存并生效</button>
+              <button type="button" id="add-menu-row" class="secondary touch-btn">+ 添加菜品</button>
+              <button type="button" id="default-menu-config" class="secondary touch-btn">两菜默认</button>
+              <button type="button" id="reset-menu-config" class="secondary touch-btn">恢复当前</button>
+              <button type="button" id="collapse-menu-config" class="secondary touch-btn">收起</button>
+              <button type="submit" id="save-menu-config" class="primary touch-btn">保存并生效</button>
             </div>
             <p id="menu-config-msg" class="hint" role="status" hidden></p>
           </form>
-        </section>
 
-        <section id="plan" class="panel plan" aria-labelledby="plan-title">
-          <div class="section-heading">
-            <div class="plan-title-group">
-              <h2 id="plan-title">计时规划</h2>
-              <span id="plan-count" class="count">0 道</span>
-            </div>
-            <div class="plan-head-actions">
-              <button type="button" id="sound-toggle" class="secondary mini-btn" aria-pressed="true" title="到点提示音开关">提示音：开</button>
-              <button type="button" id="clear-finished" class="secondary mini-btn" hidden>清空已结束</button>
-              <button type="button" id="reset-plan" class="secondary mini-btn mini-danger-btn" title="清空全部队列并初始化锅位占用" hidden>初始化清空</button>
-            </div>
-          </div>
-          <p class="hint plan-hint">依次下锅，单道回位后独立倒计时；可边煮边加下一轮菜。</p>
-          <div id="plan-empty" class="plan-empty">
-            <span class="clock-icon" aria-hidden="true"></span>
-            <strong>还没有选菜</strong>
-            <span>点选上方食材后可调整下锅顺序和煮制秒数。</span>
-          </div>
-          <ol id="plan-live" class="plan-list" hidden></ol>
           <p id="plan-notice" class="plan-notice" role="status" hidden></p>
-          <form id="order" class="plan-form">
-            <ol id="plan-draft" class="plan-list" hidden></ol>
-            <button id="start" type="submit" class="primary" disabled>确认计划</button>
-            <button id="retry" type="button" class="primary" hidden>重试当前任务</button>
-            <button id="cancel-pending" type="button" class="secondary" hidden>取消待下锅食材</button>
-            <p id="error" class="form-error" role="alert" hidden></p>
-          </form>
+          <p id="error" class="form-error" role="alert" hidden></p>
+          <div id="menu-items" class="dish-board-list" aria-busy="true"></div>
+          <p id="menu-message" class="hint">正在载入食材…</p>
         </section>
       </div>
 
