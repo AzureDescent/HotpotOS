@@ -16,4 +16,25 @@ HotpotOS 是为 2026 年 12 月 5–7 日地瓜机器人黑客松开发的智能
 
 闭环稳定后，可逐步探索视觉反馈、异常恢复、多食材并行调度、自助区取菜，以及语音、LLM 对话和多人点菜。
 
-项目资料见[文档索引](docs/)、[单篮调度与模拟控制台](docs/development/basket-demo.md)、[仿真环境配置指南](docs/development/arm-simulation.md)和[赛前计划](docs/development/pre-hackathon.md)。
+项目资料见[文档索引](docs/)、[单篮调度与模拟控制台](docs/development/basket-demo.md)、[仿真环境配置指南](docs/development/arm-simulation.md)、[后端交接文档](docs/handover.md)和[赛前计划](docs/development/pre-hackathon.md)。
+
+## 一键全栈启动（前后端合并版）
+
+本仓库已合并原 `HotPotter` 底层 ROS 2 包（`ros2_ws/src/`）、手眼标定配置（`calib/config/`）、机械臂/视觉调试后端（`hotpotos_backend/`）与 HotpotOS 上层调度及点菜前端（`hotpotos/`）。
+
+在板卡上直接运行：
+
+```bash
+# 一键拉起 CAN + 相机 + 检测 + 调试后端(:8770) + Task Manager + 点菜前端(:8000)
+./start_all.sh
+
+# 优雅停止前端 / Task Manager / 调试后端（保留相机和检测以便快速重启，不发急停）
+./stop_all.sh
+
+# 停止全部进程（含相机和检测节点）
+./stop_all.sh --all
+```
+
+启动后浏览器访问：
+- 点菜演示前端：`http://<板卡IP>:8000`
+- 机械臂与视觉调试后端：`http://<板卡IP>:8770`

@@ -1,0 +1,12 @@
+[
+  {
+    "food_tag_id": 3,
+    "name": "ikun",
+    "cook_seconds": 20
+  },
+  {
+    "food_tag_id": 1,
+    "name": "菜品 4",
+    "cook_seconds": 20
+  }
+]

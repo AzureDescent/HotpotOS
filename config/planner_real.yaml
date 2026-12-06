@@ -1,35 +1,85 @@
-# HotpotOS 实机 GlobalPlanner 参数配置（按现场示教更新）
-# 单位：米 (m) / 弧度 (rad) / 四元数 xyzw
-
-# 当前工位锅沿是 tag25h9 ID 2。下方观测关节角和偏移仍需现场示教。
 pot_tag_id: 2
-# 按现场读到的菜品标签填写，也可用 --food-tag-id 指定
-food_tag_ids: []
-
-# 两个观测位（6 轴关节角，单位 rad；需现场示教确认视野覆盖锅与食材）
-pot_view_joints_rad: [0.0, 0.3, -0.6, 0.0, 0.9, 0.0]
-food_view_joints_rad: [0.2, 0.1, -0.5, 0.0, 1.0, 0.0]
-
-# 食材 tag -> 抓取位（在 tag 坐标系下的偏移）
+food_tag_ids:
+- 3
+- 1
+pot_view_joints_rad:
+- -1.11893
+- 0.3002
+- -0.34907
+- 0.87266
+- 0.28833
+- 0.15097
+food_view_joints_rad:
+- -0.86882
+- 0.09512
+- -0.53215
+- 1.13761
+- 0.10838
+- -0.52342
 tag_to_grasp:
-  position_m: [0.0, 0.0, 0.05]
-  orientation_xyzw: [0.0, 0.0, 0.0, 1.0]
-
-# 锅 tag -> 释放位（在锅 tag 坐标系下的偏移）
+  position_m:
+  - 0.0
+  - 0.0
+  - 0.0
+  orientation_xyzw:
+  - 0.0
+  - 0.0
+  - 0.0
+  - 1.0
 tag_to_release:
-  position_m: [0.0, 0.0, 0.15]
-  orientation_xyzw: [0.0, 0.0, 0.0, 1.0]
-
-# 安全抬升/撤离净空（米）
-clearance_m: 0.12
-
-# 运动速度比例 (0, 0.5]
-speed_ratio: 0.3
+  position_m:
+  - 0.10756
+  - 0.00822
+  - 0.03915
+  orientation_xyzw:
+  - -0.673525
+  - 0.097263
+  - -0.113311
+  - 0.723923
+clearance_m: 0.01
+speed_ratio: 0.22
 motion_timeout_sec: 20.0
 detect_timeout_sec: 10.0
-
-# 夹爪开合参数（米 / 归一化力矩）
 gripper_open_m: 0.075
-gripper_closed_m: 0.010
+gripper_closed_m: 0.01
 gripper_effort: 0.6
 default_settle_sec: 0.8
+serve_pose_joints_rad: &id001
+- -0.23003
+- 1.12539
+- -0.71698
+- 1.26205
+- -0.0836
+- -0.5784
+retrieve_view_1_joints_rad:
+- -0.13474
+- 0.75224
+- -0.58189
+- 1.07181
+- 0.954
+- -0.33406
+retrieve_view_2_joints_rad:
+- -2.60647
+- 1.00234
+- -0.83497
+- 1.38823
+- -0.72937
+- -1.49487
+serve_waypoint_names:
+- mid
+- mid2
+- plate2
+serve_waypoints_joints_rad:
+- - -0.68277
+  - 1.04737
+  - -0.95592
+  - 1.29626
+  - 0.29723
+  - -0.87476
+- - -0.68277
+  - 1.04458
+  - -1.03201
+  - 1.45386
+  - -0.18309
+  - -2.01376
+- *id001

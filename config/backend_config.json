@@ -1,0 +1,25 @@
+{
+  "speed_pct": 22,
+  "transit_speed_pct": 45,
+  "grasp_z_m": 0.0,
+  "pre_z_m": 0.02,
+  "lift_z_m": 0.04,
+  "pot_above_z_m": 0.09,
+  "place_z_m": 0.0,
+  "open_mm": 75.0,
+  "close_mm": 10.0,
+  "pot_tag_id": 2,
+  "active_pot_target_id": "left",
+  "ros_topdown_rpy_deg": [
+    180.0,
+    0.0,
+    -90.0
+  ],
+  "ros_force_topdown": true,
+  "ros_auto_yaw": false,
+  "ros_follow_tag_yaw": true,
+  "cam_guard_enabled": true,
+  "cam_auto_exposure": false,
+  "cam_exposure": 60,
+  "cam_gain": 24
+}

@@ -1,0 +1,70 @@
+{
+  "right": {
+    "pot_tag_id": 2,
+    "target_tag_id": 3,
+    "position_m": [
+      -0.08823,
+      0.01594,
+      0.06721
+    ],
+    "position_mm": [
+      -88.2,
+      15.9,
+      67.2
+    ],
+    "orientation_xyzw": [
+      -0.604217,
+      -0.06257,
+      0.088991,
+      0.789359
+    ],
+    "tag_offset_m": [
+      0.0,
+      0.0,
+      0.015
+    ],
+    "tag_offset_mm": [
+      0.0,
+      0.0,
+      15.0
+    ],
+    "z_offset_m": 0.0,
+    "samples": 5,
+    "note": "",
+    "updated": "2026-12-06T10:52:16"
+  },
+  "left": {
+    "pot_tag_id": 2,
+    "target_tag_id": 1,
+    "position_m": [
+      0.10316,
+      -0.00608,
+      0.03804
+    ],
+    "position_mm": [
+      103.2,
+      -6.1,
+      38.0
+    ],
+    "orientation_xyzw": [
+      -0.673525,
+      0.097263,
+      -0.113311,
+      0.723923
+    ],
+    "tag_offset_m": [
+      0.0,
+      0.0,
+      0.015
+    ],
+    "tag_offset_mm": [
+      0.0,
+      0.0,
+      15.0
+    ],
+    "z_offset_m": 0.0,
+    "samples": 5,
+    "note": "",
+    "updated": "2026-12-06T10:52:59"
+  }
+}

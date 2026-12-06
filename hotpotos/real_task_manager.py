@@ -176,10 +176,15 @@ def main() -> int:
     parser.add_argument("--food-tag-id", type=int, action="append", help="可重复传入已确认的食材标签")
     parser.add_argument("--state-db", type=Path, default=default_state_db(), help="SQLite 任务记录")
     parser.add_argument("--ack-recovery", action="store_true", help="现场确认恢复后重新接单")
+    default_pot_targets = Path(__file__).resolve().parent.parent / "config" / "pot_targets.json"
+    if not default_pot_targets.is_file():
+        legacy = Path.home() / "Workspace" / "HotPotter" / "config" / "pot_targets.json"
+        if legacy.is_file():
+            default_pot_targets = legacy
     parser.add_argument(
         "--pot-targets",
         type=Path,
-        default=Path.home() / "Workspace" / "HotPotter" / "config" / "pot_targets.json",
+        default=default_pot_targets,
         help="测绘锅位 JSON 文件（多锅位调度）",
     )
     args = parser.parse_args()

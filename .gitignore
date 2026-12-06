@@ -19,6 +19,12 @@ venv/
 /out/
 /logs/
 *.log
+ros2_ws/build/
+ros2_ws/install/
+ros2_ws/log/
+*.db
+*.lock
+config/pot_slots_state.json
 
 # Editor and OS files
 .idea/
