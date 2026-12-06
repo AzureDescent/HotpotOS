@@ -74,6 +74,7 @@ const EMOJI_RULES = [
   [/牛|肥牛|雪花|牛腩|牛百叶/, "🥩"],
   [/羊/, "🍖"],
   [/猪|五花|培根|午餐肉|火腿|香肠|脆皮肠/, "🥓"],
+  [/蛋/, "🥚"],
   [/鸡|鸭|鹅|翅|掌|ikun/i, "🍗"],
   [/肚|毛肚|黄喉|肠|腰|脑|血/, "🥘"],
   [/虾|滑/, "🦐"],
@@ -96,7 +97,6 @@ const EMOJI_RULES = [
   [/菜|生菜|白菜|菠菜|油麦|空心|茼蒿|娃娃/, "🥬"],
   [/豆|腐|千张|腐竹/, "🧈"],
   [/面|粉|乌冬|宽粉|粉丝/, "🍜"],
-  [/蛋/, "🥚"],
   [/年糕|米|饭/, "🍚"],
   [/奶|茶|饮|可乐|水|汁|瓶|盒/, "🧃"],
   [/包|袋|零食|薯片|饼干/, "🍿"],
@@ -136,6 +136,18 @@ const SUB_STAGE_FRACTIONS = {
   retreat: 0.35,
   go_home: 0.75,
 };
+function subStageFraction(subStage) {
+  if (subStage && Object.prototype.hasOwnProperty.call(SUB_STAGE_FRACTIONS, subStage)) {
+    return SUB_STAGE_FRACTIONS[subStage];
+  }
+  const m = typeof subStage === "string" && subStage.match(/^wp_(\d+)_of_(\d+)$/);
+  if (m) {
+    const idx = Math.max(1, Number(m[1]));
+    const total = Math.max(1, Number(m[2]));
+    return Math.min(0.95, idx / (total + 0.5));
+  }
+  return 0.5;
+}
 const statusLabels = {
   idle: "等待选菜", submitted: "等待受理", unconfirmed: "受理待确认", accepted: "已受理",
   running: "执行中", succeeded: "回位完成", failed: "任务失败", rejected: "任务未受理",
@@ -274,9 +286,23 @@ function updateControls() {
       ref.minusBtn.disabled = isInActiveCycle || secs <= 5;
       ref.plusBtn.disabled = isInActiveCycle || secs >= 3600;
     } else if (isRetrieving) {
-      ref.countdownNum.textContent = "🥢 正在自动/手动夹出…";
-      ref.countdownSub.textContent = stageLabels[state.stage] || "机械臂捞取中";
-      ref.progressFill.style.width = "100%";
+      const inRetrieveFsm = state.fsm === "retrieve_planner";
+      const rStep = inRetrieveFsm ? RETRIEVE_STAGES.indexOf(state.stage) : -1;
+      const rSub = subStageFraction(state.sub_stage);
+      const rPct = inRetrieveFsm && state.status === "succeeded"
+        ? 100
+        : (rStep >= 0
+          ? Math.min(98, Math.max(5, ((rStep + rSub) / RETRIEVE_STAGES.length) * 100))
+          : 5);
+      ref.countdownNum.textContent = "🥢 自动夹出中…";
+      ref.countdownSub.textContent = inRetrieveFsm && rStep >= 0
+        ? [
+            `步骤 ${rStep + 1}/${RETRIEVE_STAGES.length}`,
+            stageLabels[state.stage] || state.stage,
+            subStageLabels[state.sub_stage] || "",
+          ].filter(Boolean).join(" · ")
+        : "准备夹出…";
+      ref.progressFill.style.width = `${rPct.toFixed(1)}%`;
     } else if (isReady) {
       ref.countdownNum.textContent = "⏰ 时间到！准备自动取出";
       ref.countdownSub.textContent = "机械臂空闲后将立即夹出";
@@ -354,7 +380,7 @@ function renderTask() {
         progress.value = sequence.length;
         stepLabel = `${sequence.length}/${sequence.length}`;
       } else {
-        const subFrac = SUB_STAGE_FRACTIONS[state.sub_stage] ?? 0.5;
+        const subFrac = subStageFraction(state.sub_stage);
         progress.value = Math.min(sequence.length, step + subFrac);
         stepLabel = `${step + 1}/${sequence.length}`;
       }
