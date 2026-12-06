@@ -44,11 +44,12 @@ class PlannerConfig:
     detect_timeout_sec: float = 5.0
     serve_pose_joints_rad: Joints | None = None
     retrieve_lift_m: float = 0.09
+    retrieve_view_joints_rad: tuple[Joints, ...] = ()
 
     def __post_init__(self):
         if type(self.pot_tag_id) is not int or self.pot_tag_id < 0:
             raise ValueError("pot_tag_id must be a nonnegative integer")
-        for joints in (self.pot_view_joints_rad, self.food_view_joints_rad):
+        for joints in (self.pot_view_joints_rad, self.food_view_joints_rad, *self.retrieve_view_joints_rad):
             if len(joints) != 6 or not all(map(math.isfinite, joints)):
                 raise ValueError("each observation pose requires six joint angles in radians")
         if self.serve_pose_joints_rad is not None:
@@ -230,8 +231,32 @@ class GlobalPlanner:
             if type(food_tag_id) is not int or food_tag_id < 0 or food_tag_id == cfg.pot_tag_id:
                 raise PlannerError("INVALID_TAG", "食材标签无效或与锅标签相同")
 
-            enter("DETECT", "look_at_pot")
-            food = self._observe(food_tag_id, cfg.pot_view_joints_rad, f"锅内食材 {food_tag_id}", move)
+            views = cfg.retrieve_view_joints_rad if cfg.retrieve_view_joints_rad else (cfg.pot_view_joints_rad,)
+            food = None
+            last_err: Exception | None = None
+            for idx, view_joints in enumerate(views):
+                enter("DETECT", f"retrieve_view_{idx + 1}")
+                is_last = idx + 1 >= len(views)
+                try:
+                    food = self._observe(
+                        food_tag_id,
+                        view_joints,
+                        f"锅内食材 {food_tag_id} (视角{idx + 1})",
+                        move,
+                        detect_timeout_sec=cfg.detect_timeout_sec if is_last else min(cfg.detect_timeout_sec, 4.0),
+                    )
+                    break
+                except (PlannerError, TimeoutError) as exc:
+                    if isinstance(exc, PlannerError) and exc.code not in {"TAG_NOT_FOUND", "STALE_DETECTION"}:
+                        raise
+                    last_err = exc
+                    if is_last:
+                        raise PlannerError(
+                            "TAG_NOT_FOUND",
+                            f"在全部 {len(views)} 个取出观测位均未检测到食材标签 {food_tag_id}",
+                        ) from exc
+            if food is None:
+                raise PlannerError("TAG_NOT_FOUND", f"未检测到食材标签 {food_tag_id}") from last_err
             enter("DETECT", "return_from_detection")
             self.control.go_home(**move)
 
@@ -277,14 +302,21 @@ class GlobalPlanner:
         }
 
     def _observe(
-        self, tag_id: int, joints_rad: Joints, label: str, move: dict[str, float]
+        self,
+        tag_id: int,
+        joints_rad: Joints,
+        label: str,
+        move: dict[str, float],
+        *,
+        detect_timeout_sec: float | None = None,
     ) -> Pose:
         self.control.move_joints(joints_rad, **move)
         min_stamp_sec = self.clock_sec()
         if not math.isfinite(min_stamp_sec) or min_stamp_sec <= 0:
             raise PlannerError("INVALID_CLOCK", "观测时钟尚不可用")
+        timeout = self.config.detect_timeout_sec if detect_timeout_sec is None else detect_timeout_sec
         detection = self.detector.detect(
-            min_stamp_sec=min_stamp_sec, want_ids=(tag_id,), timeout_sec=self.config.detect_timeout_sec
+            min_stamp_sec=min_stamp_sec, want_ids=(tag_id,), timeout_sec=timeout
         )
         if detection is None or detection.tag_id != tag_id:
             raise PlannerError("TAG_NOT_FOUND", f"检测阶段未找到{label}标签")
