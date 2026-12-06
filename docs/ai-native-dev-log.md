@@ -132,14 +132,36 @@
 ## 四、人工 Review 与真机安全兜底机制
 
 为防止 AI 生成代码直接上真机产生碰撞或失控风险，团队严格执行四级安全兜底：
-1. **AI 单元测试 + Mock 仿真前置**：AI 为核心状态机、调度队列、多模态解析与遥测桥接编写了 **37 项单元测试**（[`tests/`](../tests/)），所有新逻辑先过单测与 `python3 -m hotpotos.console --mode mock` 推演，确认状态流转与异常暂停逻辑符合预期。
+1. **AI 单元测试 + Mock 仿真前置**：AI 为核心状态机、调度队列、多模态解析与遥测桥接编写了 **38 项单元测试**（[`tests/`](../tests/)），所有新逻辑先过单测与 `python3 -m hotpotos.console --mode mock` 推演，确认状态流转与异常暂停逻辑符合预期。
 2. **人工示教关键点位**：由人工手动示教并记录 `startpoint`、`endpoint` 及多路点（`serve_waypoints_joints_rad`、`pot_view`、`food_view`、`retrieve_view_1/2`），大幅降低在线规划穿模或奇异解风险。
 3. **规划前轨迹校验 + 低速运行**：每次规划执行前判断路径可行性与软限位（`speed_ratio: 0.22`、`clearance_m: 0.01`），仅在冷锅常温水下开展测试。
 4. **物理与软件双急停**：保留软件 `/control/stop`、后端 `:8770` 急停按钮与物理电源插头急停；遇到早期掉漏网等异常情况可立即断电并恢复。
 
 ---
 
-## 五、现场开发与调试实拍留存
+## 五、AI Native 开发过程实证截图（需求 · 对话 · Diff · 排障 · 实机）
+
+以下原始过程截图均按 **“需求提出 → AI 工具接手与代码 Diff → 人工质疑与物理排障 → 调试台与单测/实机验证”** 顺序留存：
+
+| 1. 需求与架构演进（双视角与接口边界 → AI 54s 升级 v0.4） | 2. Codex CLI 接手队友代码（3H DDL + `rdk-docs` + `global_planner.py` Diff） |
+| :---: | :---: |
+| ![需求与架构演进](images/01-architecture-dual-view-prompt.png) | ![Codex接手与代码Diff](images/02-codex-handover-coord-diff.png) |
+
+| 3. 人工实测质疑 AI 并联合定位 PiPER-X 近身盲区（`7400e29`） | 4. IDE GitLens 提交链与触屏主控重构 Diff 审阅（`3b15cda ↔ 48334c0`） |
+| :---: | :---: |
+| ![人工质疑与盲区排查](images/03-human-question-blindzone-debug.png) | ![GitLens与代码Diff审阅](images/04-gitlens-review-console-diff.png) |
+
+| 5. 低摩擦 Web 调试台 5 点重构需求与 S100 部署 | 6. `:8770` 调试后台实机运行（CAN 正常 + Tag 0/3 坐标 + `succeeded`） |
+| :---: | :---: |
+| ![调试台重构与部署](images/05-backend-refactor-prompt-deploy.png) | ![调试后台实机验证](images/06-backend-realtime-tag-pose.png) |
+
+| 7. Tag 0 收纳位拓展与 `38/38` 单元测试通过（`@07e0370`） | 8. `:8000` 主控制台 `ROS 2 实机模式` 成品（点菜计时 + 3D 孪生 + 陪聊） |
+| :---: | :---: |
+| ![收纳位拓展与38项单测](images/07-storage-extend-38-tests-pass.png) | ![主控制台与3D孪生实机界面](images/08-console-3d-twin-real-mode.png) |
+
+---
+
+## 六、现场开发与调试实拍留存
 
 | 联合调试全栈实物一览（RDK S100 + 触控驾驶舱 + 双漏网 + 电热锅） | 现场联调俯视（RDK S100 + PiPER-X + CAD 结构支架开发） |
 | :---: | :---: |
