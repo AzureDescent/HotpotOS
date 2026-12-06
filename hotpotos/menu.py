@@ -3,6 +3,10 @@
 from hotpotos.task_protocol import DEMO_FOOD_TAG_ID, parse_request, parse_task_id
 
 SINGLE_FOOD_DEMO = {"food_tag_id": DEMO_FOOD_TAG_ID, "name": "肥牛卷", "cook_seconds": 20}
+DEFAULT_TWO_DISH_MENU = (
+    {"food_tag_id": 3, "name": "肥牛卷", "cook_seconds": 20},
+    {"food_tag_id": 1, "name": "鱼丸", "cook_seconds": 30},
+)
 DEMO_MENU = (
     {"food_tag_id": DEMO_FOOD_TAG_ID, "name": "鱼丸", "cook_seconds": 240},
     {"food_tag_id": 8, "name": "土豆块", "cook_seconds": 360},

@@ -29,11 +29,13 @@ const menuConfigRows = byId("menu-config-rows");
 const menuConfigMsg = byId("menu-config-msg");
 const menuPotNote = byId("menu-pot-note");
 const addMenuRowBtn = byId("add-menu-row");
+const defaultMenuConfigBtn = byId("default-menu-config");
 const resetMenuConfigBtn = byId("reset-menu-config");
 const collapseMenuConfigBtn = byId("collapse-menu-config");
 const saveMenuConfigBtn = byId("save-menu-config");
 const soundToggleBtn = byId("sound-toggle");
 const clearFinishedBtn = byId("clear-finished");
+const resetPlanBtn = byId("reset-plan");
 const forceRefreshBtn = byId("force-refresh");
 const monitorPanel = document.querySelector(".monitor");
 const twinGl = byId("twin-gl");
@@ -61,7 +63,7 @@ const stageLabels = {
 const subStageLabels = {
   look_at_pot: "观察锅位", look_at_food: "观察食材", return_from_detection: "结束观测并回位",
   retrieve_view_1: "观察锅内 (视角1)", retrieve_view_2: "观察锅内 (视角2)",
-  retreat: "撤离锅位", go_home: "回零位",
+  drip: "锅口沥汤", retreat: "撤离锅位", go_home: "回零位",
 };
 const PLACE_STAGES = ["DETECT", "MOVE_TO_FOOD", "GRAB", "MOVE_TO_POT", "RELEASE", "RETURN"];
 const RETRIEVE_STAGES = [
@@ -74,6 +76,7 @@ const SUB_STAGE_FRACTIONS = {
   retrieve_view_1: 0.25,
   retrieve_view_2: 0.55,
   return_from_detection: 0.85,
+  drip: 0.65,
   retreat: 0.35,
   go_home: 0.75,
 };
@@ -95,6 +98,10 @@ let sending = false;
 let pendingPlan = null;
 let menuLoaded = false;
 let potTagId = null;
+let defaultMenuItems = [
+  {food_tag_id: 3, name: "肥牛卷", cook_seconds: 20},
+  {food_tag_id: 1, name: "鱼丸", cook_seconds: 30},
+];
 let savingMenu = false;
 let renderedPlan;
 let revision = 0;
@@ -320,6 +327,7 @@ function renderPlan() {
     it => ["retrieved", "failed", "rejected", "skipped"].includes(it.status),
   ).length;
   if (clearFinishedBtn) clearFinishedBtn.hidden = finishedCount === 0 || armBusy;
+  if (resetPlanBtn) resetPlanBtn.hidden = !(plan?.items?.length || draft.length || pendingPlan);
 
   const key = JSON.stringify({plan, armBusy, activeRetTag, stage: state.stage});
   if (key !== renderedPlan) {
@@ -557,10 +565,11 @@ function updateMenuRowButtons() {
   if (saveMenuConfigBtn) saveMenuConfigBtn.disabled = savingMenu;
 }
 
-function renderMenuConfigRows() {
+function renderMenuConfigRows(sourceItems = null) {
   if (!menuConfigRows) return;
   menuConfigRows.replaceChildren();
-  for (const item of ingredients.values()) {
+  const rowsData = Array.isArray(sourceItems) ? sourceItems : Array.from(ingredients.values());
+  for (const item of rowsData) {
     appendMenuConfigRow(item);
   }
   if (menuPotNote) {
@@ -580,6 +589,9 @@ async function loadMenu() {
     if (cfgResp.ok) {
       const cfg = await cfgResp.json();
       potTagId = Number.isInteger(cfg.pot_tag_id) ? cfg.pot_tag_id : null;
+      if (Array.isArray(cfg.default_items) && cfg.default_items.length) {
+        defaultMenuItems = cfg.default_items;
+      }
     }
   } catch {
     // Optional metadata endpoint.
@@ -753,6 +765,53 @@ if (clearFinishedBtn) {
   });
 }
 
+if (resetPlanBtn) {
+  resetPlanBtn.addEventListener("click", async () => {
+    const hasLive = Boolean(state.plan?.items?.length);
+    const armRunning = activeStatuses.has(state.status) || Boolean(state.plan?.active);
+    const confirmMsg = armRunning
+      ? "机械臂当前可能有任务执行中，确定强制初始化并清空所有计划与锅位占用吗？"
+      : "确定初始化并清空全部待下锅/计时记录与锅位占用吗？";
+    if ((hasLive || draft.length) && !window.confirm(confirmMsg)) return;
+    resetPlanBtn.disabled = true;
+    try {
+      const resp = await fetch("/api/plan/reset", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({force: armRunning}),
+        signal: AbortSignal.timeout(5000),
+      });
+      const data = await resp.json().catch(() => null);
+      if (resp.status === 409 && window.confirm(`${data?.message || "任务执行中"}，是否强制初始化清空？`)) {
+        const forced = await fetch("/api/plan/reset", {
+          method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({force: true}),
+          signal: AbortSignal.timeout(5000),
+        });
+        if (!forced.ok) {
+          setStickyNotice("强制初始化失败，请重试。");
+          return;
+        }
+      } else if (!resp.ok) {
+        setStickyNotice(data?.message || "初始化清空失败，请重试。");
+        return;
+      }
+      draft.length = 0;
+      pendingPlan = null;
+      readySince.clear();
+      chimedReadyIds.clear();
+      setStickyNotice("已初始化清空所有计划与锅位占用。", 2500);
+      applyView({...state, plan: null});
+      renderDraft();
+    } catch {
+      setStickyNotice("初始化清空失败，请检查网络或服务。");
+    } finally {
+      resetPlanBtn.disabled = false;
+    }
+  });
+}
+
 if (new URLSearchParams(window.location.search).has("_refresh")) {
   const cleanUrl = new URL(window.location.href);
   cleanUrl.searchParams.delete("_refresh");
@@ -823,6 +882,13 @@ if (addMenuRowBtn) {
     const nextTag = nextFreeTagId(used);
     appendMenuConfigRow({name: `菜品 ${nextTag}`, food_tag_id: nextTag, cook_seconds: 20});
     setMenuConfigMsg("");
+  });
+}
+
+if (defaultMenuConfigBtn) {
+  defaultMenuConfigBtn.addEventListener("click", () => {
+    renderMenuConfigRows(defaultMenuItems);
+    setMenuConfigMsg("已填入两菜默认配置，请点击「保存并生效」。");
   });
 }
 

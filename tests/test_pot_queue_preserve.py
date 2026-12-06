@@ -141,7 +141,27 @@ class PotQueuePreserveTest(unittest.TestCase):
                     self.assertEqual([r["task_id"] for r in cleared["items"]], [t2])
                 with urlopen(f"{base}/?_refresh=123", timeout=2) as resp:
                     self.assertEqual(resp.status, 200)
-                    self.assertIn("force-refresh", resp.read().decode("utf-8"))
+                    html = resp.read().decode("utf-8")
+                    self.assertIn("force-refresh", html)
+                    self.assertIn("reset-plan", html)
+                    self.assertIn("default-menu-config", html)
+
+                # Verify /api/menu/config exposes the 2-dish default menu
+                with urlopen(f"{base}/api/menu/config", timeout=2) as resp:
+                    menu_cfg = json.loads(resp.read().decode("utf-8"))
+                    self.assertEqual(len(menu_cfg["default_items"]), 2)
+
+                # Verify POST /api/plan/reset clears remaining queue and pot_slots_state.json
+                slots_path.write_text(json.dumps({"occupied": {"left": 3, "right": 1}}), encoding="utf-8")
+                req_rst = Request(
+                    f"{base}/api/plan/reset",
+                    data=b'{"force": true}',
+                    headers={"Content-Type": "application/json"},
+                )
+                with urlopen(req_rst) as resp:
+                    self.assertEqual(resp.status, HTTPStatus.OK)
+                    self.assertIsNone(json.loads(resp.read().decode("utf-8")))
+                self.assertEqual(json.loads(slots_path.read_text(encoding="utf-8"))["occupied"], {})
             finally:
                 server.shutdown()
                 server.server_close()

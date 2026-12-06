@@ -37,6 +37,7 @@ tag_to_release:
   - -0.113311
   - 0.723923
 clearance_m: 0.01
+drip_pause_sec: 2.0
 speed_ratio: 0.22
 motion_timeout_sec: 20.0
 detect_timeout_sec: 10.0

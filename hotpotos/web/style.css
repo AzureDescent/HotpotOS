@@ -115,6 +115,8 @@ h2 { font-size: clamp(1.06rem, 1.8vw, 1.28rem); line-height: 1.2; letter-spacing
 .menu-head-actions, .plan-head-actions, .plan-title-group { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; }
 .menu-config-toggle, .mini-btn { min-height: 30px; padding: .2rem .58rem; font-size: .75rem; border-radius: 7px; }
 .mini-btn[aria-pressed="true"] { background: var(--orange-soft); border-color: #eab299; color: var(--dark-orange); }
+.mini-danger-btn { color: #ab3118; border-color: #e9c2b8; }
+.mini-danger-btn:hover:not(:disabled) { background: #fdf0ed; border-color: #df9a8a; }
 .menu-config-panel { margin-top: .85rem; padding-top: .85rem; border-top: 1px dashed var(--line); display: grid; gap: .55rem; }
 .menu-config-head { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: .4rem; font-size: .83rem; }
 .menu-config-cols { display: grid; grid-template-columns: minmax(0, 1.4fr) 5rem 5.6rem 3.2rem; gap: .4rem; font-size: .72rem; color: var(--muted); padding-inline: .1rem; }

@@ -1,12 +1,12 @@
 [
   {
     "food_tag_id": 3,
-    "name": "ikun",
+    "name": "肥牛卷",
     "cook_seconds": 20
   },
   {
     "food_tag_id": 1,
-    "name": "菜品 4",
-    "cook_seconds": 20
+    "name": "鱼丸",
+    "cook_seconds": 30
   }
 ]

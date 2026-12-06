@@ -154,3 +154,23 @@ class GlobalPlannerTest(unittest.TestCase):
         self.assertEqual(self.progress, [])
         with self.assertRaisesRegex(ValueError, "speed_ratio"):
             replace(CONFIG, speed_ratio=0.51)
+        with self.assertRaisesRegex(ValueError, "drip_pause_sec"):
+            replace(CONFIG, drip_pause_sec=-0.5)
+
+    def test_retrieve_drip_pause_waits_after_lift_before_serve(self):
+        sleeps = []
+        planner = GlobalPlanner(
+            replace(CONFIG, drip_pause_sec=2.0),
+            self.devices,
+            self.devices,
+            clock_sec=lambda: 20.0,
+            sleep_fn=lambda s: (self.devices.calls.append(("sleep", s)), sleeps.append(s)),
+        )
+        progress = []
+        result = planner.run_retrieve(FOOD_TAG, progress.append)
+        self.assertEqual(result["status"], "succeeded")
+        self.assertEqual(sleeps, [2.0])
+        drip_idx = next(i for i, p in enumerate(progress) if p.get("sub_stage") == "drip")
+        self.assertEqual(progress[drip_idx]["stage"], "LIFT_FROM_POT")
+        serve_idx = next(i for i, p in enumerate(progress) if p.get("stage") == "MOVE_TO_SERVE")
+        self.assertLess(drip_idx, serve_idx)

@@ -14,7 +14,7 @@ from threading import Event, Lock, Thread
 from urllib.parse import urlparse
 
 from hotpotos.chat import ChatAssistant, describe_task, parse_chat, parse_persona, parse_proactive
-from hotpotos.menu import DEMO_MENU, SINGLE_FOOD_DEMO, parse_menu, parse_plan
+from hotpotos.menu import DEFAULT_TWO_DISH_MENU, DEMO_MENU, SINGLE_FOOD_DEMO, parse_menu, parse_plan
 from hotpotos.mock_task_manager import MockTaskManager
 from hotpotos.task_protocol import (
     FEEDBACK_STATUSES,
@@ -59,6 +59,24 @@ def _free_pot_slot_by_food(pot_slots_path, food_tag_id):
         return True
     except Exception as exc:
         logging.warning("Failed to free pot slot in %s: %s", path, exc)
+        return False
+
+
+def _clear_all_pot_slots(pot_slots_path):
+    if not pot_slots_path:
+        return False
+    path = Path(pot_slots_path)
+    if not path.is_file():
+        return False
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(raw, dict):
+            raw = {}
+        raw["occupied"] = {}
+        path.write_text(json.dumps(raw, ensure_ascii=False, indent=2), encoding="utf-8")
+        return True
+    except Exception as exc:
+        logging.warning("Failed to clear pot slots in %s: %s", path, exc)
         return False
 
 
@@ -199,6 +217,23 @@ class ConsoleTasks:
             if not kept:
                 self._plan = None
             return HTTPStatus.OK, self._plan_snapshot()
+
+    def reset_all(self, *, force=False, pot_slots_path=None):
+        with self._lock:
+            if self._busy() and not force:
+                return HTTPStatus.CONFLICT, {"message": "机械臂正在执行任务，若确认需初始化请强制复位"}
+            if self._plan:
+                for item in self._plan["items"]:
+                    tid = item["task_id"]
+                    if tid in self._tasks and self._tasks[tid].get("status") not in TERMINAL_STATUSES:
+                        self._tasks[tid]["status"] = "skipped"
+            self._plan = None
+            self._cook_deadlines.clear()
+            self._retrieve_tags.clear()
+            self._current_id = None
+            self._ack_deadline = None
+        _clear_all_pot_slots(pot_slots_path)
+        return HTTPStatus.OK, None
 
     def cancel_pending(self, plan_id):
         with self._lock:
@@ -390,6 +425,7 @@ class ConsoleHandler(BaseHTTPRequestHandler):
             menu_path = getattr(self.server, "menu_path", None)
             self.send_json(HTTPStatus.OK, {
                 "items": list(self.server.menu.values()),
+                "default_items": list(DEFAULT_TWO_DISH_MENU),
                 "pot_tag_id": _read_pot_tag_id(planner_path),
                 "menu_path": str(menu_path) if menu_path else None,
                 "planner_config_path": str(planner_path) if planner_path and Path(planner_path).is_file() else None,
@@ -416,7 +452,7 @@ class ConsoleHandler(BaseHTTPRequestHandler):
         if self.path == "/api/chat/proactive":
             self.proactive_chat()
             return
-        if self.path in {"/api/plan", "/api/plan/cancel", "/api/plan/item/delete", "/api/plan/clear_finished"}:
+        if self.path in {"/api/plan", "/api/plan/cancel", "/api/plan/item/delete", "/api/plan/clear_finished", "/api/plan/reset"}:
             self.handle_plan()
             return
         if self.path == "/api/ingredients":
@@ -523,6 +559,13 @@ class ConsoleHandler(BaseHTTPRequestHandler):
                 )
             elif self.path == "/api/plan/clear_finished":
                 status, result = self.server.tasks.clear_finished()
+            elif self.path == "/api/plan/reset":
+                if not isinstance(payload, dict) or (payload.keys() - {"force"}):
+                    raise ValueError
+                status, result = self.server.tasks.reset_all(
+                    force=bool(payload.get("force", False)),
+                    pot_slots_path=getattr(self.server, "pot_slots_path", None),
+                )
             else:
                 if not isinstance(payload, dict) or payload.keys() != {"plan_id"}:
                     raise ValueError
@@ -631,10 +674,11 @@ def main():
         server.menu = menu
         server.menu_path = args.menu or (default_menu_json if args.mode != "mock" else None)
         server.planner_config_path = args.planner_config or (default_planner_cfg if args.mode != "mock" else None)
-        server.pot_slots_path = (
-            Path.home() / "Workspace" / "HotPotter" / "config" / "pot_slots_state.json"
-            if args.mode != "mock" else None
-        )
+        if args.mode != "mock":
+            cfg_dir = server.planner_config_path.parent if server.planner_config_path else (Path(__file__).resolve().parent.parent / "config")
+            server.pot_slots_path = cfg_dir / "pot_slots_state.json"
+        else:
+            server.pot_slots_path = None
         backend_url = DEFAULT_BACKEND_URL if (args.backend_url is None and args.mode == "ros") else (args.backend_url or "")
         server.telemetry = TelemetryBridge(backend_url=backend_url)
         server.chat = ChatAssistant()

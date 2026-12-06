@@ -159,6 +159,7 @@ def _load_config(path: Path) -> tuple[PlannerConfig, dict, list[int]]:
         serve_waypoints_joints_rad=tuple(serve_wps),
         retrieve_lift_m=float(raw.get("retrieve_lift_m", 0.09)),
         retrieve_view_joints_rad=tuple(ret_views),
+        drip_pause_sec=float(raw.get("drip_pause_sec", 0.0)),
     )
     adapter_opts = {
         "gripper_open_m": float(raw.get("gripper_open_m", 0.075)),

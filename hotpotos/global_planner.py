@@ -1,6 +1,7 @@
 """Run the v0.4 pick-and-place FSM through Detector and Control."""
 
 import math
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Protocol
@@ -46,6 +47,7 @@ class PlannerConfig:
     serve_waypoints_joints_rad: tuple[Joints, ...] = ()
     retrieve_lift_m: float = 0.09
     retrieve_view_joints_rad: tuple[Joints, ...] = ()
+    drip_pause_sec: float = 0.0
 
     def __post_init__(self):
         if type(self.pot_tag_id) is not int or self.pot_tag_id < 0:
@@ -66,6 +68,8 @@ class PlannerConfig:
             raise ValueError("timeouts and clearance must be positive and finite")
         if not 0 < self.speed_ratio <= 0.5:
             raise ValueError("speed_ratio must be in (0, 0.5]")
+        if not (math.isfinite(self.drip_pause_sec) and 0.0 <= self.drip_pause_sec <= 30.0):
+            raise ValueError("drip_pause_sec must be in [0, 30]")
 
 
 class Detector(Protocol):
@@ -133,11 +137,13 @@ class GlobalPlanner:
     def __init__(
         self, config: PlannerConfig, detector: Detector, control: Control, *,
         clock_sec: Callable[[], float],
+        sleep_fn: Callable[[float], None] = time.sleep,
     ):
         self.config = config
         self.detector = detector
         self.control = control
         self.clock_sec = clock_sec
+        self._sleep = sleep_fn
 
     def run(
         self,
@@ -280,6 +286,9 @@ class GlobalPlanner:
 
             enter("LIFT_FROM_POT")
             self.control.execute_waypoints((above_food,), frame="base", **move)
+            if cfg.drip_pause_sec > 0:
+                enter("LIFT_FROM_POT", "drip")
+                self._sleep(cfg.drip_pause_sec)
 
             serve_wps = cfg.serve_waypoints_joints_rad or (
                 (cfg.serve_pose_joints_rad,) if cfg.serve_pose_joints_rad is not None else ()
