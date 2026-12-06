@@ -188,7 +188,7 @@ class GlobalPlannerTest(unittest.TestCase):
         result = planner.run_retrieve(FOOD_TAG, progress.append)
         self.assertEqual(result["status"], "succeeded")
         detect_views = [p.get("sub_stage") for p in progress if p["stage"] == "DETECT"]
-        # Hit on view 1 -> never visits view 2 and skips return_from_detection go_home
-        self.assertEqual(detect_views, ["retrieve_view_1"])
+        # Hit on view 1 -> never visits view 2, then unwraps cleanly via return_from_detection go_home
+        self.assertEqual(detect_views, ["retrieve_view_1", "return_from_detection"])
         move_targets = [c[1] for c in self.devices.calls if c[0] == "move_joints"]
         self.assertEqual(move_targets, [v1])

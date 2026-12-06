@@ -273,12 +273,10 @@ class GlobalPlanner:
             if food is None:
                 raise PlannerError("TAG_NOT_FOUND", f"未检测到食材标签 {food_tag_id}") from last_err
 
-            # 若命中的观测位处于大扭角姿态（如 J1 超过 ±100°，典型如 retrieve_view_2 的 -149°），
-            # 必须先在关节空间回 home 解开大扭角，避免直接 EndPoseCtrl 触发逆解翻腕乱动；
-            # 若是正面小角度观测位（如 retrieve_view_1），则跳过回 home 直接下探夹取。
-            if hit_view_joints is not None and abs(hit_view_joints[0]) > math.radians(100.0):
-                enter("DETECT", "return_from_detection")
-                self.control.go_home(**move)
+            # 无论哪个取出视角命中，均先在关节空间回 home（中立展开姿态），
+            # 避免直接从抬头观测姿态（如 J4=61°/J5=55° 或 J1=-149°）切笛卡尔 EndPoseCtrl 过奇异点翻腕抽风
+            enter("DETECT", "return_from_detection")
+            self.control.go_home(**move)
 
             enter("OPEN_GRIPPER")
             self.control.gripper(closed=False, timeout_sec=cfg.motion_timeout_sec)

@@ -1109,7 +1109,7 @@ class HotpotOSBackend(Node):
             # 仅补发 JointCtrl，不再重复发 MotionCtrl_2（防止把已切入示教的机械臂强行拉回 CAN 抢控制权）
             with self._can_lock:
                 self.piper.JointCtrl(*cmd)
-            time.sleep(0.04)
+            time.sleep(0.08)
         raise TimeoutError(f"关节直达超时（>{timeout_s:.0f}s）")
 
     @staticmethod
@@ -1197,7 +1197,7 @@ class HotpotOSBackend(Node):
                 # 仅补发 EndPoseCtrl，不重复发 MotionCtrl_2（防切入示教后强行抢回控制权）
                 with self._can_lock:
                     self.piper.EndPoseCtrl(X, Y, Z, RX, RY, RZ)
-                time.sleep(0.04)
+                time.sleep(0.08)
 
             if ik_rejected:
                 if ti + 1 < len(tilts):
@@ -2060,7 +2060,7 @@ class HotpotOSBackend(Node):
                     )
                     gh.publish_feedback(ExecuteWaypoints.Feedback(current_index=idx, total=len(parsed), dist_mm=0.0))
                     is_last_wp = idx + 1 >= len(parsed)
-                    self._move_tcp_direct(tuple(xyz), rpy, spd, settle_s=0.10 if is_last_wp else 0.03)
+                    self._move_tcp_direct(tuple(xyz), rpy, spd, settle_s=0.18 if is_last_wp else 0.12)
                     resolved.append(req.waypoints[idx])
                 res.resolved_base = resolved
                 res.success, res.message = True, f"全部 {len(resolved)} 点执行完成"
@@ -2097,7 +2097,7 @@ class HotpotOSBackend(Node):
             hp_hist = list(self._hotpotos_history)
             return {
                 "ok": True,
-                "image_ok": self._jpeg is not None,
+                "image_ok": self._jpeg is not None and (time.time() - self._raw_bgr_stamp) <= 3.0,
                 "detect_ready": self.det_cli.service_is_ready(),
                 "handeye_loaded": self.T_flange_cam is not None,
                 "arm": {

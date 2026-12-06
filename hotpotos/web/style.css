@@ -558,6 +558,35 @@ button { touch-action: manipulation; user-select: none; -webkit-tap-highlight-co
 }
 .dish-btn-retrieve:hover:not(:disabled) { background: linear-gradient(180deg, #1ec990 0%, #047857 100%); }
 
+.cam-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: .3rem;
+  padding: .2rem .62rem;
+  border-radius: 999px;
+  font-size: .8rem;
+  font-weight: 800;
+  background: rgba(255, 255, 255, 0.16);
+  color: #f8fafc;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+}
+.cam-status-pill[data-state="ok"] {
+  background: #16a34a;
+  border-color: #4ade80;
+  color: #fff;
+}
+.cam-status-pill[data-state="warn"] {
+  background: #d97706;
+  border-color: #fbbf24;
+  color: #fff;
+}
+.cam-status-pill[data-state="err"] {
+  background: #dc2626;
+  border-color: #fca5a5;
+  color: #fff;
+  box-shadow: 0 0 12px rgba(220, 38, 38, 0.65);
+}
+
 @media (max-width: 960px) {
   .workspace { grid-template-columns: 1fr; }
   .work-column { display: contents; }

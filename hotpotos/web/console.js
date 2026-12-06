@@ -45,6 +45,7 @@ const twinHardware = byId("twin-hardware");
 const twinTaskTitle = byId("twin-task-title");
 const twinSteps = byId("twin-steps");
 const twinCamBadge = byId("twin-cam-badge");
+const cameraStatusBadge = byId("camera-status-badge");
 const twinTagChips = byId("twin-tag-chips");
 const twinTcpReadout = byId("twin-tcp-readout");
 const twinJointsEl = byId("twin-joints");
@@ -1350,6 +1351,27 @@ function renderTelemetry(data) {
       ? "机械臂在线 · CAN"
       : (data?.source === "simulated" ? "模拟模式" : "等待机械臂连接");
     twinHardware.dataset.live = String(isLive);
+  }
+  if (cameraStatusBadge) {
+    const imgOk = Boolean(data?.camera?.image_ok);
+    const detOk = Boolean(data?.camera?.detect_ready);
+    const isOffline = data?.source === "offline";
+    if (isOffline) {
+      cameraStatusBadge.textContent = "⚠️ 视觉后端离线";
+      cameraStatusBadge.dataset.state = "err";
+    } else if (data?.source === "simulated") {
+      cameraStatusBadge.textContent = "📷 模拟相机";
+      cameraStatusBadge.dataset.state = "ok";
+    } else if (imgOk && detOk) {
+      cameraStatusBadge.textContent = "📷 相机在线";
+      cameraStatusBadge.dataset.state = "ok";
+    } else if (imgOk && !detOk) {
+      cameraStatusBadge.textContent = "⚠️ 相机在线 · 检测未就绪";
+      cameraStatusBadge.dataset.state = "warn";
+    } else {
+      cameraStatusBadge.textContent = "⚠️ 相机掉线 / 重连中";
+      cameraStatusBadge.dataset.state = "err";
+    }
   }
   if (twinCamBadge) {
     const camOk = Boolean(data?.camera?.image_ok && data?.camera?.detect_ready);
