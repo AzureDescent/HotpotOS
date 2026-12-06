@@ -1202,7 +1202,7 @@ async function runAiScan() {
   if (aiScanModel) aiScanModel.hidden = true;
   if (aiScanPreviewWrap) aiScanPreviewWrap.hidden = true;
   if (aiScanRows) aiScanRows.replaceChildren();
-  setAiScanStatus("正在将机械臂移动至 food_view 并调用 GLM 视觉模型识菜，请稍候…");
+  setAiScanStatus("智能识别中，请稍候…");
   updateAiScanButtons();
 
   try {
@@ -1217,9 +1217,8 @@ async function runAiScan() {
       aiScanImg.src = `data:image/jpeg;base64,${data.image_b64}`;
       aiScanPreviewWrap.hidden = false;
     }
-    if (data.model && aiScanModel) {
-      aiScanModel.textContent = data.model;
-      aiScanModel.hidden = false;
+    if (aiScanModel) {
+      aiScanModel.hidden = true;
     }
     if (!resp.ok) {
       setAiScanStatus(data.message || "AI 识菜失败，请检查相机视野与 API 配置后重试。", true);
@@ -1229,7 +1228,7 @@ async function runAiScan() {
     setAiScanStatus(data.message || "识别完成，可微调菜名或秒数后点击「确认更新菜单」。");
   } catch (err) {
     const msg = err?.name === "TimeoutError"
-      ? "AI 识菜超时（请检查机械臂是否到位及网络是否可访问 GLM API）"
+      ? "智能识别超时（请检查机械臂是否到位及网络连接）"
       : "网络异常，AI 识菜请求未完成。";
     setAiScanStatus(msg, true);
   } finally {

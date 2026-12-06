@@ -331,15 +331,15 @@ def recognize_dishes_from_snapshot(
             resp_data = json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
         detail = exc.read().decode("utf-8", errors="replace")[:300]
-        raise FoodVisionError(f"GLM API 返回 HTTP {exc.code}：{detail}") from exc
+        raise FoodVisionError(f"智能识别服务返回 HTTP {exc.code}：{detail}") from exc
     except urllib.error.URLError as exc:
-        raise FoodVisionError(f"无法连接 GLM API：{exc.reason}") from exc
+        raise FoodVisionError(f"无法连接智能识别服务：{exc.reason}") from exc
     except Exception as exc:
-        raise FoodVisionError(f"调用 GLM API 失败：{exc}") from exc
+        raise FoodVisionError(f"调用智能识别服务失败：{exc}") from exc
 
     choices = resp_data.get("choices") or []
     if not choices:
-        raise FoodVisionError(f"GLM API 未返回 choices：{str(resp_data)[:200]}")
+        raise FoodVisionError(f"智能识别服务未返回结果：{str(resp_data)[:200]}")
 
     content = choices[0].get("message", {}).get("content", "")
     if isinstance(content, list):
