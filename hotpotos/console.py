@@ -35,6 +35,8 @@ ASSETS = {
     "/arm_twin.js": ("arm_twin.js", "text/javascript"),
     "/chat.js": ("chat.js", "text/javascript"),
     "/ddc2026.svg": ("ddc2026.svg", "image/svg+xml"),
+    "/favicon.svg": ("favicon.svg", "image/svg+xml"),
+    "/favicon.ico": ("favicon.svg", "image/svg+xml"),
     "/hotpot-hero.webp": ("hotpot-hero.webp", "image/webp"),
 }
 ACK_TIMEOUT_SECONDS = 3

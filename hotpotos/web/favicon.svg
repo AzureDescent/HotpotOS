@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <defs>
+    <linearGradient id="hp-bg" x1="8" y1="4" x2="56" y2="60" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ff7a33"/>
+      <stop offset="55%" stop-color="#ef4b1c"/>
+      <stop offset="100%" stop-color="#c92a14"/>
+    </linearGradient>
+    <linearGradient id="hp-broth" x1="16" y1="30" x2="48" y2="30" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffd56b"/>
+      <stop offset="100%" stop-color="#ff9f2e"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="60" height="60" rx="16" fill="url(#hp-bg)"/>
+  <rect x="3" y="3" width="58" height="58" rx="15" fill="none" stroke="#ffffff" stroke-opacity="0.22" stroke-width="1.5"/>
+  <!-- Rising steam -->
+  <path d="M23 23 C21 19.5, 25 17.5, 23 14" fill="none" stroke="#fff7ef" stroke-width="2.8" stroke-linecap="round" opacity="0.92"/>
+  <path d="M32 21.5 C30 17.5, 34 15.5, 32 11.5" fill="none" stroke="#fff7ef" stroke-width="3" stroke-linecap="round"/>
+  <path d="M41 23 C39 19.5, 43 17.5, 41 14" fill="none" stroke="#fff7ef" stroke-width="2.8" stroke-linecap="round" opacity="0.92"/>
+  <!-- Pot side handles -->
+  <path d="M11 33 H16 M48 33 H53" stroke="#fff7ef" stroke-width="3.6" stroke-linecap="round"/>
+  <!-- Pot rim & broth -->
+  <ellipse cx="32" cy="31.5" rx="17" ry="4.6" fill="url(#hp-broth)" stroke="#fff7ef" stroke-width="2.2"/>
+  <!-- Pot body -->
+  <path d="M15 32.5 C15 44.5, 21.8 50.5, 32 50.5 C42.2 50.5, 49 44.5, 49 32.5 C44 35.8, 20 35.8, 15 32.5 Z" fill="#fff7ef"/>
+  <!-- Minimal base foot -->
+  <path d="M24 53.5 H40" stroke="#ffd56b" stroke-width="2.8" stroke-linecap="round"/>
+</svg>
