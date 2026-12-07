@@ -33,7 +33,7 @@ button { cursor: pointer; transition: background-color .15s ease, border-color .
 button:disabled { cursor: default; }
 :focus-visible { outline: 3px solid #e34416; outline-offset: 2px; }
 
-.shell { width: min(100% - 2.5rem, 1260px); margin-inline: auto; }
+.shell { width: min(100% - 2rem, 1680px); margin-inline: auto; }
 main.shell { padding: 1.05rem 0 2.5rem; }
 
 .topbar {
@@ -92,12 +92,15 @@ main.shell { padding: 1.05rem 0 2.5rem; }
 
 .workspace {
   display: grid;
-  grid-template-columns: minmax(0, 1.02fr) minmax(0, 1.2fr);
-  align-items: start;
+  grid-template-columns: minmax(320px, 1.05fr) minmax(360px, 1.25fr) minmax(290px, 0.9fr);
+  align-items: stretch;
   gap: 1rem;
   margin-top: .95rem;
 }
-.work-column { display: grid; min-width: 0; gap: 1rem; }
+.work-column { display: contents; }
+.workspace > .work-column > .panel { height: 100%; }
+#chat.panel.chat { display: flex; flex-direction: column; }
+#chat.panel.chat .chat-log { flex: 1 1 260px; min-height: 240px; max-height: 460px; }
 .panel {
   min-width: 0;
   padding: clamp(.95rem, 2vw, 1.32rem);
@@ -587,9 +590,15 @@ button { touch-action: manipulation; user-select: none; -webkit-tap-highlight-co
   box-shadow: 0 0 12px rgba(220, 38, 38, 0.65);
 }
 
+@media (max-width: 1180px) {
+  .workspace { grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); }
+  #chat.panel.chat { grid-column: 1 / -1; }
+}
+
 @media (max-width: 960px) {
   .workspace { grid-template-columns: 1fr; }
   .work-column { display: contents; }
+  #chat.panel.chat { grid-column: auto; }
   .menu { order: 1; }
   .monitor { order: 2; }
   .plan { order: 3; }

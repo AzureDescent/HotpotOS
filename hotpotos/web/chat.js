@@ -11,7 +11,7 @@ const chatNudge = document.querySelector("#chat-nudge");
 const personaButtons = document.querySelectorAll(".persona-btn");
 const personaHint = document.querySelector("#chat-persona-hint");
 
-const PERSONA_STORAGE_KEY = "hotpotos.chatPersona";
+const PERSONA_STORAGE_KEY = "hotpotos.chatPersona.v2";
 const IDLE_INTERVAL_MS = 18000;
 const MIN_PROACTIVE_GAP_MS = 3500;
 
@@ -46,9 +46,9 @@ const recentProactive = [];
 function loadSavedPersona() {
   try {
     const saved = window.localStorage.getItem(PERSONA_STORAGE_KEY);
-    return saved === "talkative" ? "talkative" : "quiet";
+    return saved === "quiet" ? "quiet" : "talkative";
   } catch {
-    return "quiet";
+    return "talkative";
   }
 }
 

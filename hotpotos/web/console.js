@@ -238,8 +238,9 @@ function updateControls() {
 
   for (const [tag, ref] of dishCards) {
     const item = [...planItems].reverse().find(it => it.food_tag_id === tag) || null;
-    const st = item ? item.status : "idle";
-    const isRetrieving = activeRetTag === tag && (st === "timing" || st === "ready" || st === "idle" || st === "retrieved");
+    const rawSt = item ? item.status : "idle";
+    const st = (rawSt === "retrieved" || rawSt === "skipped") ? "idle" : rawSt;
+    const isRetrieving = activeRetTag === tag && (st === "timing" || st === "ready" || st === "idle");
     const visualState = isRetrieving ? "retrieving" : st;
     ref.card.dataset.state = visualState;
 

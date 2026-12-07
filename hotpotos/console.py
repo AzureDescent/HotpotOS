@@ -398,10 +398,13 @@ class ConsoleTasks:
                 retrieved_tag = self._retrieve_tags.pop(task_id, None)
                 if retrieved_tag is not None:
                     for item in self._plan["items"]:
-                        if item["food_tag_id"] == retrieved_tag and item["task_id"] in self._cook_deadlines:
-                            self._cook_deadlines.pop(item["task_id"], None)
-                            self._auto_retrieved_ids.discard(item["task_id"])
-                            self._tasks[item["task_id"]]["status"] = "retrieved"
+                        if item["food_tag_id"] == retrieved_tag:
+                            tid = item["task_id"]
+                            cur_st = self._tasks.get(tid, {}).get("status")
+                            if tid in self._cook_deadlines or cur_st not in {"retrieved", "skipped"}:
+                                self._cook_deadlines.pop(tid, None)
+                                self._auto_retrieved_ids.discard(tid)
+                                self._tasks[tid]["status"] = "retrieved"
                 else:
                     for item in self._plan["items"]:
                         if item["task_id"] == task_id:
