@@ -33,6 +33,7 @@ ASSETS = {
     "/style.css": ("style.css", "text/css"),
     "/console.js": ("console.js", "text/javascript"),
     "/arm_twin.js": ("arm_twin.js", "text/javascript"),
+    "/planning_scene.js": ("planning_scene.js", "text/javascript"),
     "/chat.js": ("chat.js", "text/javascript"),
     "/ddc2026.svg": ("ddc2026.svg", "image/svg+xml"),
     "/favicon.svg": ("favicon.svg", "image/svg+xml"),
